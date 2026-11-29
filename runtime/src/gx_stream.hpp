@@ -24,6 +24,9 @@ struct Scene {
 
 class Streams {
 public:
+    // A save state was loaded: the engine's memory is the state's, and nothing kept here is of it (a blended scene
+    // standing in for the real one is not to be put back: it would be written over the state's polygons).
+    void reset();
     explicit Streams(melonDS::GPU3D& gpu3d);
     ~Streams();
     Streams(const Streams&) = delete;
@@ -32,6 +35,8 @@ public:
     bool probe = false;        // --gx-probe: log how well consecutive scenes match
     bool check = false;        // --gx-check: replay every scene unchanged and compare the polygon lists
     bool interpolate = false;  // show a blended scene on frames where a new one arrives
+    bool fill = true;          // with interpolate: blend every frame of a 3-4 frame step too (20 Hz scenes at 60:
+                               // 1/3 and 2/3 on the two frames after the scene arrives, a frame more of latency)
     bool display_rate = false; // keep the last two scenes for render_between()
     uint64_t dump_at_vblank = 0;  // debugging: write the first scene swapped in at or after this VBlank to a file
 
@@ -73,6 +78,7 @@ private:
     std::array<melonDS::Polygon*, 2048> real_list_{};
     uint32_t real_count_ = 0, real_bank_ = 0;
     bool restore_pending_ = false;
+    std::vector<std::vector<Entry>> later_blends_;  // fill: the next frames' blends of the latest scene, one per VBlank
 
     // Statistics since the last report.
     std::string pattern_;
@@ -84,6 +90,9 @@ private:
     uint64_t chunk_entries_ = 0, chunk_matched_ = 0;                // in the other pairs
     int checked_ = 0, check_failed_ = 0;
     int interpolated_ = 0, not_interpolated_ = 0, cuts_ = 0, snapped_ = 0;
+    int camera_unaligned_ = 0;  // interpolated scenes whose camera load lined up with nothing
+    uint64_t unmatched_ = 0;    // object matrix commands that lined up with nothing
+    uint64_t reordered_ = 0;    // object chunks paired by where they are, otherwise than by their order
     double replay_ms_ = 0;
 };
 

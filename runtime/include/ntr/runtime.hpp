@@ -2,6 +2,7 @@
 // which emulates the rest of the console (ARM7, video, sound, timers, DMA, cartridge, Wi-Fi).
 #pragma once
 
+#include <functional>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -84,6 +85,15 @@ struct Frame {
     };
     int hud_moves = 0;
     int hud_absent = 0;  // frames without the game's HUD on screen (GPU renderers; 0 with the software one)
+    // Both renderers: the 3D (engine A) is on the top screen (POWCNT1 bit 15), and the other screen (engine B, 2D
+    // only) shows nothing (display off, no layer on, or faded fully to black or white): for the frontend's layouts.
+    bool engine_a_top = false;
+    bool other_blank = false;
+    // Both screens in 3D, the engine going from one to the other each frame (dual_3d.hpp): engine_a_top and wide_layer
+    // change with it, and each screen's picture is 256 pixels wide half the time (no widescreen there).
+    bool dual_3d = false;
+    // Engine A's screen is covered by one 64 x 64 sprite, twelve times: the pattern behind Phantom Hourglass's own pause.
+    bool veiled = false;
     HudMove hud_move[32]{};
     // Measurements of the emulation up to this frame (testing, see docs/TESTING.md).
     double emu_ms = 0;               // host time spent emulating this frame (not the frontend's pacing or presenting)
@@ -103,6 +113,8 @@ public:
     // The save state asked for with Runtime::request_save_state (empty: the game gave no moment to take it, see
     // there). Called on the game thread.
     virtual void on_state_saved(std::vector<uint8_t> state) {}
+    // A state has been taken; `finish` makes it what is saved (it packs it: some milliseconds), on any thread, once.
+    virtual void on_state_taken(std::function<std::vector<uint8_t>()> finish) { on_state_saved(finish()); }
     // The state given to Runtime::request_load_state was loaded, or not (`error` says why; the game then goes on as
     // it was). Called on the game thread.
     virtual void on_state_loaded(bool ok, const std::string& error) {}
@@ -153,6 +165,9 @@ public:
     // Video settings. A change takes effect at the next frame boundary; video() reports what is in use (a GL
     // renderer that failed to start falls back to Software).
     virtual void set_video(const VideoSettings& settings) = 0;
+    // Widescreen: the HUD's sprites stay where the DS has them while set (the picture is shown 4:3), whatever
+    // VideoSettings::hud_edges says. Takes effect with the next frame.
+    virtual void set_hud_inside(bool inside) = 0;
     virtual VideoSettings video() const = 0;
 
     // Speed-ups against the game's stalls. When an attack lands, the game loads and sets up data for a frame or two

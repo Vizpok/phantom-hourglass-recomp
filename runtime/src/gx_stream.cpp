@@ -120,10 +120,19 @@ void Streams::on_command(uint8_t op, uint32_t param) {
 
 void Streams::on_vblank(bool flushed) {
     ++vblanks_;
-    // The frame after an interpolated one shows the real scene, unless a new scene replaced it already.
+    // The frame after an interpolated one shows the real scene, unless a new scene replaced it already, or (fill) the
+    // scene's next blend. The real scene goes back first: replay() keeps what is in vertex/polygon RAM as the real one.
     if (restore_pending_) {
+        const bool next_blend = !flushed && !later_blends_.empty();
         if (!flushed) restore_real();
         restore_pending_ = false;
+        if (next_blend) {
+            replay(prev_, later_blends_.front());
+            later_blends_.erase(later_blends_.begin());
+            ++interpolated_;
+        } else {
+            later_blends_.clear();
+        }
     }
     if (done_.empty()) return;
     Scene scene = std::move(done_.back());
@@ -138,7 +147,7 @@ void Streams::on_vblank(bool flushed) {
         if (flushed && check && !scene.start.empty()) check_replay(scene);
         else if (flushed && interpolate && !scene.start.empty()) interpolate_scene(prev_, scene);
     }
-    if (display_rate) {
+    if (display_rate || interpolate) {  // (interpolate: the texture matrices' previous step, gx_match.cpp blend)
         older_ = std::move(prev_);
         have_older_ = have_prev_ && prev_flushed_;
     }
@@ -191,6 +200,15 @@ void Streams::replay(const Scene& scene, const std::vector<Entry>& entries) {
     replay_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
+void Streams::reset() {
+    restore_pending_ = have_prev_ = have_older_ = prev_flushed_ = false;
+    later_blends_.clear();
+    done_.clear();
+    current_ = {};
+    prev_ = {};
+    older_ = {};
+}
+
 void Streams::restore_real() {
     std::copy(real_vertices_.begin(), real_vertices_.end(), &g_.VertexRAM[real_bank_ ? 6144 : 0]);
     std::copy(real_polygons_.begin(), real_polygons_.end(), &g_.PolygonRAM[real_bank_ ? 2048 : 0]);
@@ -223,13 +241,26 @@ void Streams::interpolate_scene(const Scene& prev, const Scene& scene) {
         ++not_interpolated_;
         return;
     }
+    // fill: with a 3-4 frame step every frame until the next scene gets its own blend (1/3 now, 2/3 on the next
+    // frame), which shows the scene one frame later still; without it only the frame before the scene is blended.
+    const int first = fill ? 1 : gap - 1;
+    later_blends_.clear();
     std::vector<Entry> entries = scene.entries;
-    const Blend b = blend(prev.entries, scene.entries, entries, gap - 1, gap);
+    Pairs pairs;  // (the blends of this pair of scenes pair the same chunks)
+    const Blend b = blend(prev.entries, scene.entries, entries, first, gap, &pairs);
     cuts_ += b.cut;
     snapped_ += int(b.snapped);
+    camera_unaligned_ += b.camera_unaligned;
+    unmatched_ += b.unmatched;
+    reordered_ += b.reordered;
     if (b.blended == 0) {
         ++not_interpolated_;
         return;
+    }
+    for (int k = first + 1; k < gap; k++) {
+        std::vector<Entry> later = scene.entries;
+        if (blend(prev.entries, scene.entries, later, k, gap, &pairs).blended)
+            later_blends_.push_back(std::move(later));
     }
     replay(scene, entries);
     ++interpolated_;
@@ -306,30 +337,36 @@ void Streams::add_probe(const Scene& a_scene, const Scene& scene) {
     }
 }
 
-// One command per line, with the matrix mode and the parameters that differ from the previous scene marked.
+// One command per line, with the matrix mode and the parameters that differ from the previous scene marked; the
+// previous scene likewise (unmarked) in gx_scene_prev.txt.
 void Streams::dump(const Scene& prev, const Scene& scene) {
-    FILE* f = std::fopen("gx_scene.txt", "w");
-    if (!f) return;
     const bool same = same_opcodes(prev.entries, scene.entries);
-    std::fprintf(f, "# scene at VBlank %llu (previous at %llu), %zu entries, %s opcodes as the previous\n",
-                 (unsigned long long)scene.vblank, (unsigned long long)prev.vblank, scene.entries.size(),
-                 same ? "same" : "different");
-    uint32_t mode = 0;
-    for (size_t i = 0; i < scene.entries.size();) {
-        const uint8_t op = scene.entries[i].op;
-        if (op == 0x10) mode = scene.entries[i].param & 3;
-        const size_t n = std::min<size_t>(entry_count(op), scene.entries.size() - i);
-        std::fprintf(f, "%6zu m%u %02x", i, mode, op);
-        for (size_t k = 0; k < n; k++) {
-            const uint32_t p = scene.entries[i + k].param;
-            const bool changed = same && prev.entries[i + k].param != p;
-            std::fprintf(f, " %s%08x", changed ? "*" : "", p);
+    const auto write = [&](const char* path, const Scene& s, bool marks) {
+        FILE* f = std::fopen(path, "w");
+        if (!f) return;
+        std::fprintf(f, "# scene at VBlank %llu (previous at %llu), %zu entries, %s opcodes as the previous\n",
+                     (unsigned long long)s.vblank, (unsigned long long)prev.vblank, s.entries.size(),
+                     same ? "same" : "different");
+        uint32_t mode = 0;
+        for (size_t i = 0; i < s.entries.size();) {
+            const uint8_t op = s.entries[i].op;
+            if (op == 0x10) mode = s.entries[i].param & 3;
+            const size_t n = std::min<size_t>(entry_count(op), s.entries.size() - i);
+            std::fprintf(f, "%6zu m%u %02x", i, mode, op);
+            for (size_t k = 0; k < n; k++) {
+                const uint32_t p = s.entries[i + k].param;
+                const bool changed = marks && same && prev.entries[i + k].param != p;
+                std::fprintf(f, " %s%08x", changed ? "*" : "", p);
+            }
+            std::fprintf(f, "\n");
+            i += n;
         }
-        std::fprintf(f, "\n");
-        i += n;
-    }
-    std::fclose(f);
-    log("gx: wrote gx_scene.txt (VBlank %llu)\n", (unsigned long long)scene.vblank);
+        std::fclose(f);
+    };
+    write("gx_scene.txt", scene, true);
+    write("gx_scene_prev.txt", prev, false);
+    log("gx: wrote gx_scene.txt (VBlank %llu) and gx_scene_prev.txt (VBlank %llu)\n",
+        (unsigned long long)scene.vblank, (unsigned long long)prev.vblank);
 }
 
 void Streams::report(uint64_t frame) {
@@ -349,12 +386,16 @@ void Streams::report(uint64_t frame) {
         log("gx-check: frame %llu: replayed %d scenes, %d differ from the real polygon list, %.2f ms per replay\n",
             (unsigned long long)frame, checked_, check_failed_, checked_ ? replay_ms_ / checked_ : 0.0);
     if (interpolate && probe)
-        log("gx-interp: frame %llu: interpolated %d scenes, %d not (%d camera cuts), %d matrices snapped, %.2f ms per "
+        log("gx-interp: frame %llu: interpolated %d scenes, %d not (%d camera cuts), %d matrices snapped, camera unaligned %d, "
+            "object matrices unmatched %llu, object chunks paired by place against their order %llu, %.2f ms per "
             "replay\n",
-            (unsigned long long)frame, interpolated_, not_interpolated_, cuts_, snapped_,
+            (unsigned long long)frame, interpolated_, not_interpolated_, cuts_, snapped_, camera_unaligned_,
+            (unsigned long long)unmatched_, (unsigned long long)reordered_,
             interpolated_ ? replay_ms_ / interpolated_ : 0.0);
     pattern_.clear();
     scenes_ = identical_ = checked_ = check_failed_ = interpolated_ = not_interpolated_ = cuts_ = snapped_ = 0;
+    camera_unaligned_ = 0;
+    unmatched_ = reordered_ = 0;
     entries_ = matrix_params_ = vertex_params_ = diff_matrix_ = diff_vertex_ = diff_other_ = diff_projection_ = 0;
     chunk_entries_ = chunk_matched_ = same_matrix_ = same_vertex_ = 0;
     replay_ms_ = 0;

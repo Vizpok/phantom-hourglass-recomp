@@ -29,6 +29,33 @@ namespace ntr {
 
 using melonDS::CPUExecuteMode;
 
+// Engine B (the 2D-only screen) shows nothing (Frame::other_blank): display mode 0 (off), or neither a BG layer nor a
+// shown sprite (OBJ on, but every OAM entry disabled or off the screen). (A fade to black or white is not nothing:
+// the intro's logos fade in and out every few seconds, and counting fades flipped the frontend's layout each time.)
+static bool engine_b_blank(melonDS::NDS& n) {
+    const melonDS::GPU2D& b = n.GPU.GPU2D_B;
+    const uint32_t layers = (b.DispCnt >> 8) & 0x1F;
+    // A sprite counts when it is on (not disabled) and some of it is on the 256 x 192 screen: games park unused ones
+    // below it (Y 192 and on), which keep OBJ "on" over a black screen.
+    static const uint8_t kW[3][4] = {{8, 16, 32, 64}, {16, 32, 32, 64}, {8, 8, 16, 32}};  // [shape][size]
+    static const uint8_t kH[3][4] = {{8, 16, 32, 64}, {8, 8, 16, 32}, {16, 32, 32, 64}};
+    bool sprites = false;
+    if (layers & 0x10)
+        for (int i = 0; i < 128 && !sprites; i++) {
+            const uint8_t* o = &n.GPU.OAM[0x400 + i * 8];
+            const uint16_t attr0 = uint16_t(o[0] | (o[1] << 8)), attr1 = uint16_t(o[2] | (o[3] << 8));
+            if ((attr0 & 0x300) == 0x200) continue;  // disabled
+            const int shape = (attr0 >> 14) & 3;
+            if (shape == 3) continue;  // (prohibited)
+            const int dbl = (attr0 & 0x300) == 0x300 ? 2 : 1;  // affine, double size
+            const int w = kW[shape][(attr1 >> 14) & 3] * dbl, h = kH[shape][(attr1 >> 14) & 3] * dbl;
+            const int y = attr0 & 0xFF, x = attr1 & 0x1FF;
+            const bool on_y = y < 192 || y + h > 256, on_x = x < 256 || x + w > 512;
+            sprites = on_y && on_x;
+        }
+    return !b.Enabled || ((b.DispCnt >> 16) & 3) == 0 || ((layers & 0x0F) == 0 && !sprites);
+}
+
 void log(const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -326,6 +353,23 @@ void RuntimeImpl::advance() {
     cpu.next_event = int64_t(n.ARM9Target);
 }
 
+// See Frame::veiled.
+static bool veiled(const melonDS::NDS& n) {
+    if (!(n.GPU.GPU2D_A.DispCnt & (1u << 12))) return false;  // (no sprites)
+    const u16* oam = reinterpret_cast<const u16*>(n.GPU.OAM);
+    unsigned cells = 0;
+    int picture = -1;
+    for (int i = 0; i < 128; i++) {
+        const u16 a0 = oam[i * 4], a1 = oam[i * 4 + 1], a2 = oam[i * 4 + 2];
+        const unsigned y = a0 & 0xFFu, x = a1 & 0x1FFu;
+        if ((a0 & 0x300) != 0 || (a0 >> 14) != 0 || (a1 >> 14) != 3 || (x & 63) || (y & 63) || x > 192 || y > 128) continue;
+        if (picture >= 0 && picture != a2) return false;
+        picture = a2;
+        cells |= 1u << (y / 64 * 4 + x / 64);
+    }
+    return cells == 0xFFF;
+}
+
 void RuntimeImpl::end_frame() {
     melonDS::NDS& n = *nds;
     frames_++;
@@ -351,6 +395,11 @@ void RuntimeImpl::end_frame() {
     }
 
     Frame frame;
+    frame.engine_a_top = n.GPU.ScreenSwap;
+    frame.other_blank = engine_b_blank(n);
+    frame.veiled = veiled(n);
+    frame.dual_3d = dual_3d_.step(n.GPU.ScreenSwap);
+    melonDS::FfccDual3D = frame.dual_3d;
     void* top = nullptr;
     void* bottom = nullptr;
     if (n.GPU.GetFramebuffers(&top, &bottom)) {
@@ -369,6 +418,7 @@ void RuntimeImpl::end_frame() {
                 frame.hud_move[i] = {m[0], m[1], m[2], m[3], m[4]};
             }
         }
+        apply_hud_edges();  // (the next frame's: this one's moves were just read)
     }
     if (perf_mark_ != std::chrono::steady_clock::time_point{})
         frame.emu_ms = std::chrono::duration<double, std::milli>(emulated_until - perf_mark_).count();
@@ -450,6 +500,16 @@ void RuntimeImpl::probe_frame() {
     log("fps-probe: frame %llu: new 3D %d/60, capture %d/60, 3D on top %d/60, screen swaps %d  %s\n",
         (unsigned long long)frames_, probe_new3d_, probe_capture_frames_, probe_top_, probe_swaps_,
         probe_pattern_.c_str());
+    {   // (the frontend's automatic layout reads these: Frame::engine_a_top, other_blank, hud_absent)
+        const melonDS::GPU2D& a = n.GPU.GPU2D_A;
+        log("fps-probe: engine A: dispcnt %08X bg %04X %04X %04X %04X blend %04X alpha %04X evy %d win %02X %02X %02X %02X\n",
+            a.DispCnt, a.BGCnt[0], a.BGCnt[1], a.BGCnt[2], a.BGCnt[3], a.BlendCnt, a.BlendAlpha, int(a.EVY), a.WinCnt[0],
+            a.WinCnt[1], a.WinCnt[2], a.WinCnt[3]);
+        const melonDS::GPU2D& b = n.GPU.GPU2D_B;
+        log("fps-probe: frame %llu: layout: 3D on %s, screen B %s (dispcnt %08X bright %04X), hud absent %d\n",
+            (unsigned long long)frames_, n.GPU.ScreenSwap ? "top" : "bottom", engine_b_blank(n) ? "blank" : "shown",
+            b.DispCnt, n.GPU.MasterBrightnessB, int(melonDS::FfccHudSeen));
+    }
     log("fps-probe: frame %llu: ARM9 busy (tenths) %s\n", (unsigned long long)frames_, probe_busy_.c_str());
     log("fps-probe: frame %llu: 3D width (W wide, 4 = 4:3, B held at 4:3) %s\n", (unsigned long long)frames_,
         probe_wide_.c_str());
@@ -988,9 +1048,7 @@ void RuntimeImpl::apply_video(VideoSettings s) {
     melonDS::FfccStableUV = s.stable_textures;
     melonDS::FfccSmoothTex = s.renderer == Renderer::OpenGL ? int(s.texture_smoothing) : 0;
     s.hud_scale = std::clamp(s.hud_scale, 50, 200);
-    melonDS::FfccHudEdges = s.hud_edges && s.wide_extra;
     melonDS::FfccHudScale = s.hud_scale;
-    melonDS::FfccHudSides = s.hud_sides && melonDS::FfccHudEdges;
     // (A new width needs the renderer's textures made again: a new renderer does that.)
     if (!video_applied_ || s.renderer != video_.renderer || s.wide_extra != video_.wide_extra) {
         if (s.renderer == Renderer::Software)
@@ -1002,7 +1060,10 @@ void RuntimeImpl::apply_video(VideoSettings s) {
             s.renderer = Renderer::Software;
         }
     }
-    melonDS::RendererSettings rs{s.scale, s.threaded, s.hires_coordinates, s.better_polygons};
+    // (The software renderer's thread would still be reading the polygons of the frame before when a blended scene is
+    // put in their place: with interpolation it draws on this thread.)
+    const bool threaded = s.threaded && !(s.renderer == Renderer::Software && s.interpolate);
+    melonDS::RendererSettings rs{s.scale, threaded, s.hires_coordinates, s.better_polygons};
     n.GetRenderer().SetRenderSettings(rs);
     int current = 0, count = 0;
     while (n.GetRenderer().NeedsShaderCompile()) n.GetRenderer().ShaderCompileStep(current, count);
@@ -1015,11 +1076,19 @@ void RuntimeImpl::apply_video(VideoSettings s) {
     }
     video_ = s;
     video_applied_ = true;
+    apply_hud_edges();
     log("video: %s renderer, %dx (%dx%d per screen)%s\n", renderer_name(s.renderer), s.scale,
         (256 + 2 * s.wide_extra) * s.scale, 192 * s.scale,
         s.display_rate  ? ", 3D interpolated to the display's refresh rate"
         : s.interpolate ? ", 3D interpolated to 60 fps"
                         : "");
+}
+
+// The HUD moves out to the wide picture's edges, but not while the picture is shown 4:3: its sprites would be cut at
+// the edge (the shop's "Buy" button, captured with the rest of the screen).
+void RuntimeImpl::apply_hud_edges() {
+    melonDS::FfccHudEdges = video_.hud_edges && video_.wide_extra && !melonDS::FfccDual3D && !hud_inside_;
+    melonDS::FfccHudSides = video_.hud_sides && melonDS::FfccHudEdges;
 }
 
 unsigned RuntimeImpl::render_between(double x) {

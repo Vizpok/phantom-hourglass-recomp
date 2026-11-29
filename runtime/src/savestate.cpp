@@ -9,6 +9,8 @@
 // back into the OSContexts, and does the OS_LoadContext the state was taken in. A thread resumed at such a PC runs
 // on the interpreter (it is in the middle of a function) until the functions on its stack return; every call it
 // makes meanwhile runs recompiled, so in practice only the few instructions between calls are interpreted.
+#include <chrono>
+#include <memory>
 #include <cstring>
 
 #include "NDSCart.h"
@@ -55,6 +57,24 @@ struct Reader {
 
 // melonDS's state is mostly zeros (it keeps 16 MB of main RAM, the DSi's size, of which the DS uses 4): runs of
 // them are packed. Records: u32 count of literal bytes, those bytes, u32 count of zero bytes; to the end.
+// Where the zeros from `i` end; where the bytes from `i` may have a zero next (both eight at a time).
+size_t after_zeros(const u8* p, size_t i, size_t n) {
+    for (u64 v; i + 8 <= n; i += 8) {
+        std::memcpy(&v, p + i, 8);
+        if (v) break;
+    }
+    while (i < n && p[i] == 0) i++;
+    return i;
+}
+size_t next_zero(const u8* p, size_t i, size_t n) {
+    for (u64 v; i + 8 <= n; i += 8) {
+        std::memcpy(&v, p + i, 8);
+        if ((v - 0x0101010101010101ull) & ~v & 0x8080808080808080ull) break;
+    }
+    while (i < n && p[i] != 0) i++;
+    return i;
+}
+
 std::vector<u8> pack(const u8* p, size_t n) {
     std::vector<u8> out;
     out.reserve(n / 4);
@@ -69,11 +89,10 @@ std::vector<u8> pack(const u8* p, size_t n) {
                 if (z - lit >= 32 || z == n) break;
                 lit = z;
             } else {
-                lit++;
+                lit = next_zero(p, lit, n);
             }
         }
-        size_t zero = lit;
-        while (zero < n && p[zero] == 0) zero++;
+        const size_t zero = after_zeros(p, lit, n);
         w.u32v(u32(lit - i));
         out.insert(out.end(), p + i, p + lit);
         w.u32v(u32(zero - lit));
@@ -181,9 +200,11 @@ void RuntimeImpl::try_save_state(u32 next_ctx) {
 
     save_requested_ = false;
     save_wait_frames_ = 0;
+    const auto began = std::chrono::steady_clock::now();
+    const auto ms_since = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(); };
     nds->ARM9Timestamp = u64(cpu.cycles);
-    melonDS::Savestate st(24u << 20);  // (melonDS keeps 16 MB of main RAM: room for all of it)
-    if (!nds->DoSavestate(&st) || st.Error) {
+    const auto st = std::make_shared<melonDS::Savestate>(24u << 20);  // (melonDS keeps 16 MB of main RAM: room for all of it)
+    if (!nds->DoSavestate(st.get()) || st->Error) {
         log("state: melonDS could not save its state\n");
         host.on_state_saved({});
         return;
@@ -206,19 +227,21 @@ void RuntimeImpl::try_save_state(u32 next_ctx) {
     w.u32v(u32(fixups.size()));
     for (const Fixup& x : fixups) w.u32v(x.ctx), w.u32v(x.slot);
 
-    std::vector<u8> out;
-    Writer o{out};
-    o.u32v(kStateMagic);
-    o.u32v(kStateVersion);
-    o.u32v(cart_id());
-    o.u32v(u32(rt.size()));
-    const std::vector<u8> melon = pack(static_cast<const u8*>(st.Buffer()), st.Length());
-    o.u32v(u32(melon.size()));
-    out.insert(out.end(), rt.begin(), rt.end());
-    out.insert(out.end(), melon.begin(), melon.end());
-    log("state: saved at frame %llu (%zu threads parked, %zu KB)\n", (unsigned long long)frames_, fixups.size(),
-        out.size() / 1024);
-    host.on_state_saved(std::move(out));
+    log("state: taken at frame %llu (%zu threads parked, %.1f ms)\n", (unsigned long long)frames_, fixups.size(), ms_since());
+    host.on_state_taken([st, rt = std::move(rt), id = cart_id()] {
+        std::vector<u8> out;
+        Writer o{out};
+        o.u32v(kStateMagic);
+        o.u32v(kStateVersion);
+        o.u32v(id);
+        o.u32v(u32(rt.size()));
+        const std::vector<u8> melon = pack(static_cast<const u8*>(st->Buffer()), st->Length());
+        o.u32v(u32(melon.size()));
+        out.reserve(out.size() + rt.size() + melon.size());
+        out.insert(out.end(), rt.begin(), rt.end());
+        out.insert(out.end(), melon.begin(), melon.end());
+        return out;
+    });
 }
 
 // On the root fiber (run()): replaces the console's state and every guest thread with the requested state's. On
@@ -307,7 +330,8 @@ bool RuntimeImpl::load_state_now(std::string& error) {
     current_fiber_ = u32(fibers_.size());
     fibers_.push_back({fiber_create(1u << 20, &RuntimeImpl::boot_main, this), 0, true, false});
 
-    // The renderer starts afresh from the loaded VRAM and 3D state; the input latch too.
+    // The renderer starts afresh from the loaded VRAM and 3D state, with nothing to interpolate from; the input latch too.
+    if (gx_) gx_->reset();
     video_applied_ = false;
     apply_video(video_);
     latch_ = InputLatch{};

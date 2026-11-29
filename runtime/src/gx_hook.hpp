@@ -16,6 +16,8 @@ extern bool FfccGxReplaying;
 // full-screen viewport by it, and the OpenGL renderer's 3D texture, engine A's 2D (sprites, composite) and the final
 // output follow (with the 256 DS pixels in the middle). Set before the renderer is made.
 extern int FfccWideExtra;
+// Both screens in 3D (Frame::dual_3d): only the middle 256 pixels are shown, so any flat projection is kept 4:3.
+extern int FfccDual3D;
 // The HUD (engine A's sprite clusters at the screen's side edges): moved to the edges of the wide picture when
 // FfccHudEdges, and scaled by FfccHudScale percent about the screen's corner.
 extern int FfccHudEdges, FfccHudScale;

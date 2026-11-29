@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "NDS.h"
+#include "dual_3d.hpp"
 #include "fiber.hpp"
 #include "gl_between.hpp"
 #include "input_latch.hpp"
@@ -68,6 +69,7 @@ public:
     void touch(int x, int y) override;
     void release_touch() override;
     void set_video(const VideoSettings& settings) override;
+    void set_hud_inside(bool inside) override { hud_inside_ = inside; }
     VideoSettings video() const override { return video_; }
     void set_fast_cart(bool on) override;
     void set_cpu_speed(int multiplier) override { pending_cpu_speed_ = multiplier; }
@@ -150,6 +152,7 @@ private:
     void advance();
     void end_frame();
     void apply_video(VideoSettings settings);
+    void apply_hud_edges();
     void report_perf();
     void trace_cart_write(u32 addr, u32 value, u32 size);
     bool irq_pending() const;
@@ -195,6 +198,8 @@ private:
     VideoSettings video_;            // in use
     VideoSettings pending_video_;    // requested by set_video()
     bool video_dirty_ = false;
+    bool hud_inside_ = false;        // (set_hud_inside)
+    Dual3D dual_3d_;
     bool video_applied_ = false;
     int pending_cpu_speed_ = 0;  // requested by set_cpu_speed() (0 = no change)
     void apply_cpu_speed(int multiplier);

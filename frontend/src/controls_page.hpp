@@ -1,0 +1,148 @@
+// The menu's Controls page (PC), over the whole window, with three tabs: Simple, the DS with the key of each of its
+// buttons round it and the port's own beside it; Advanced, every action's keys and gamepad buttons, to change, and the
+// helps (WASD, hold or toggle, the sticks' dead zone); Dynamic, the DS itself: choose a button of it and press what
+// should do it, and what is pressed pushes its buttons in. (controls.hpp: what does what.)
+#pragma once
+
+#include <SDL3/SDL.h>
+
+#include <array>
+#include <cstdint>
+#include <string>
+
+#include "console_buttons.hpp"
+#include "controls.hpp"
+#include "layout.hpp"
+
+namespace ph {
+
+class GlPresenter;
+struct RomFont;
+struct MenuArt;
+struct MenuState;
+
+// The gamepad's buttons go by what is written on them.
+enum class PadStyle { Xbox, PlayStation, Nintendo };
+void set_pad_style(PadStyle style);
+// What is written on a key (its letter on the player's keyboard, Latin-1); "" as on a US one.
+void set_key_label(int scancode, const std::string& label);
+// That, for the character a key types (an SDL_Keycode): "" if it is none, or the game's letters have no such one.
+std::string key_label(uint32_t keycode, const RomFont& font);
+
+// Names, in the menu's language (Latin-1; 0x81-0x84 are arrows: up, down, left, right).
+std::string action_name(Action a);
+std::string binding_name(const Binding& b);
+// What an action's first key is called, for a line of text ("": it has none, or one only a picture says).
+std::string key_of(const Controls& c, Action a);
+
+class ControlsPage {
+public:
+    enum Tab { kSimple, kAdvanced, kDynamic, kTabs };
+    enum class Result { None, Changed, Back };
+
+    int tab = kSimple;
+    bool on_tabs = true;       // the arrows choose the tab (else what is in it)
+    int device = 0;            // what the simple page shows: 0 the keyboard, 1 a gamepad
+    int simple_item = 0;       // its chosen thing: 0 the device, 1 Restore
+    int row = 1, col = 0;      // the advanced page's: its line (of the whole list), the cell in it
+    Action button = Action::A; // the dynamic page's button
+
+    void open();
+    void close() { asked_ = Action::None, restore_armed_ = false, note_until_ = 0; }
+    // The player used the keyboard, or a gamepad: the simple page shows that one.
+    void used(bool pad);
+    bool pad_used() const { return last_device_ == 1; }  // (what was used last)
+    // Asking for a key for an action: what is pressed next is it. (slot -1: the key or the gamepad's first one.)
+    bool capturing() const { return asked_ != Action::None; }
+    bool capturing_pad() const { return capturing() && asked_slot_ != 0 && asked_slot_ != 1; }
+    void ask(Action a, int slot);
+    Result capture(const Binding& b, MenuState& s);
+    Result key(SDL_Scancode k, MenuState& s);
+    Result click(float x, float y, float win_w, float win_h, MenuState& s, bool right = false);
+    // The mouse moved: what is under it is chosen. True if that changed.
+    bool hover(float x, float y, float win_w, float win_h, const MenuState& s);
+    void wheel(float delta_y, float win_w, float win_h);
+    // The time (milliseconds): what was asked for is not waited for any longer. True if something changed.
+    bool tick(uint64_t now);
+    void draw(GlPresenter& gl, const MenuState& s, float win_w, float win_h, const MenuArt& art) const;
+    // A gamepad's button as a key of the menu's here. (The dynamic page leaves it the shoulders: they are to be seen.)
+    // (`by_letter`: what is written on an Xbox gamepad's is what it does: A chooses, B goes back)
+    SDL_Scancode pad_key(int gamepad_button, bool by_letter) const;
+    // The dynamic page: a button of the DS's was pressed, by a key the menu has no use for: that one is chosen.
+    void show(Action a);
+
+    static constexpr uint64_t kAskMs = 5000, kNoteMs = 4000;
+    // The advanced page's lines: the groups' heads, the actions and the helps.
+    struct Line {
+        enum Kind : uint8_t { Head, Act, Help } kind;
+        int8_t what;  // the group, the Action, the help
+    };
+    enum Help { kWasd, kLetters, kStick, kDeadZone, kMic, kFastForward, kMouse, kRestore };
+    static int lines();
+    static Line line(int i);
+
+private:
+    enum class Note : uint8_t { TakenFrom, PauseNeeds, Reserved, StickMoves, Restored };
+    struct Frame {  // what every tab shares
+        float u = 1;                             // the design's pixel (1600 x 900)
+        float text = 2, tab_text = 2, title = 3;  // the letters' scales
+        Rect panel, head, body, foot;
+        std::array<Rect, kTabs> tabs{};
+        std::array<Rect, 2> devices{};
+        Rect restore;
+    };
+    struct Leader {  // a label's line to its button
+        int count = 0;
+        std::array<std::array<float, 2>, 4> at{};
+    };
+    struct Ds {
+        int model = 1, color = 0;
+        float k = 1;
+        Rect body, top, bottom;  // the console, its screens
+        std::array<Rect, size_t(kDsButtons)> buttons{}, labels{};  // (a label's: its whole room beside the console)
+        std::array<Leader, size_t(kDsButtons)> leaders{};
+        Rect left, right;  // the room beside the lid, over the labels
+    };
+    struct List {
+        float row = 1, head = 1;
+        int visible = 1, scroll = 0;
+        float name_x = 0, name_w = 0;
+        std::array<Rect, size_t(kSlotCount)> cells{};  // (their x and width)
+        Rect track;
+    };
+    static Frame frame(float win_w, float win_h);
+    static Ds ds(const Frame& f, const MenuState& s);
+    List list(const Frame& f) const;
+    Rect line_at(const Frame& f, const List& l, int i) const;
+    static std::array<Rect, 3> help_chips(const Frame& f, const List& l, const Rect& line, int count);
+    struct Choices {
+        std::string label;
+        std::array<std::string, 3> names;
+        int count = 0, chosen = 0;
+    };
+    Choices help(int what, const MenuState& s) const;
+    Result choose_help(int what, int choice, MenuState& s);
+    Result restore(MenuState& s);
+    Result erase(Action a, int slot, MenuState& s);
+    void say(Note n, Action a = Action::None);
+    void move_row(int by);
+    int slot_under(const Frame& f, const List& l, float x) const;
+
+    void draw_simple(GlPresenter& gl, const Frame& f, const MenuState& s, const MenuArt& art) const;
+    void draw_advanced(GlPresenter& gl, const Frame& f, const MenuState& s, const MenuArt& art) const;
+    void draw_dynamic(GlPresenter& gl, const Frame& f, const MenuState& s, const MenuArt& art) const;
+    void draw_ds(GlPresenter& gl, const Frame& f, const Ds& d, ActionSet held, Action chosen, const MenuArt& art) const;
+
+    Action asked_ = Action::None;
+    int asked_slot_ = -1;
+    uint64_t now_ = 0, asked_until_ = 0;
+    Note note_ = Note::Restored;
+    Action note_action_ = Action::None;
+    uint64_t note_until_ = 0;
+    bool restore_armed_ = false;
+    int last_device_ = 0;
+    int scroll_ = 0;
+    bool follow_ = true;  // the list shows the chosen line (else it is where the wheel left it)
+};
+
+}  // namespace ph

@@ -4,10 +4,33 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 
 namespace ph {
 
-enum class Layout { Bottom, Top, Both };  // the touch screen, the top screen, or both stacked
+// The console drawn round the two screens when they are shown together (console_shader.hpp): each model's size and
+// where its screens are, in DS pixels. (Their own proportions, with the gap over the hinge and the room under the
+// screens a little shorter: bigger screens.)
+namespace console {
+struct Model {
+    float w, h;         // the whole console
+    float x;            // both screens' left edge
+    float top, bottom;  // their top edges
+};
+constexpr Model kModels[] = {{620, 556, 182, 38, 304},   // the DS
+                             {554, 518, 149, 28, 292},   // DS Lite
+                             {532, 518, 138, 28, 292},   // DSi
+                             {484, 496, 114, 24, 274}};  // DSi XL
+constexpr int kModelCount = int(sizeof kModels / sizeof kModels[0]);
+constexpr float kMargin = 16;  // the picture's room round it
+}  // namespace console
+
+// What is drawn round the screens (Settings, Frame). Simple: golden lines on the night sea. Ds: both screens always in
+// the console. Mixed: the console when both screens are shown together, the lines otherwise.
+enum class Surround { None, Simple, Ds, Mixed };
+
+// The touch screen, the top screen, both stacked, or Auto: chosen from what the game shows (AutoView).
+enum class Layout { Bottom, Top, Both, Auto };
 
 struct Rect {
     float x = 0, y = 0, w = 0, h = 0;
@@ -17,6 +40,34 @@ struct Rect {
 struct Views {
     bool top_shown = false, bottom_shown = false;
     Rect top, bottom;  // in window pixels
+    int small_layer = -1;  // Layout::Auto, a big screen and a small one: the small one's layer (0 top, 1 bottom)
+    int console = -1;  // the model of the console both screens are in, which fills `body` (both 4:3, widescreen or not)
+    Rect body;
+};
+
+// Both screens in the console, as big as fits. (In a small window the screens alone are bigger: not `console` then.)
+inline Views console_views(float win_w, float win_h, int model) {
+    Views v;
+    const console::Model& c = console::kModels[std::clamp(model, 0, console::kModelCount - 1)];
+    const float m = std::max(8.0f, win_h * 0.015f);
+    const float k = std::min((win_w - 2 * m) / c.w, (win_h - 2 * m) / c.h);
+    if (k < 1.0f) return v;
+    const float x = std::floor((win_w - c.w * k) / 2), y = std::floor((win_h - c.h * k) / 2);
+    v.console = std::clamp(model, 0, console::kModelCount - 1);
+    v.top_shown = v.bottom_shown = true;
+    v.body = {x, y, c.w * k, c.h * k};
+    v.top = {x + c.x * k, y + c.top * k, 256 * k, 192 * k};
+    v.bottom = {x + c.x * k, y + c.bottom * k, 256 * k, 192 * k};
+    return v;
+}
+
+// Layout::Auto: what the game shows, decided on the game thread (main.cpp, Host::auto_view) and read by the main
+// thread to map touches the same way.
+//   Single: only `main` (the other screen shows nothing).    Stacked: both, one tall picture (cutscenes, menus).
+//   BigSmall: `main` big, the other small beside it (in the free strip of a wide window) or in its corner.
+struct AutoView {
+    enum Mode { Single, Stacked, BigSmall } mode = BigSmall;
+    int main = 1;  // the big (or only) screen's layer: 0 top, 1 bottom
 };
 
 // `stretch`: fill the whole window instead (the DS's shape is lost; Both splits the window between the two screens).
@@ -59,6 +110,55 @@ inline Views compute_views(float win_w, float win_h, Layout layout, bool stretch
         v.bottom_shown = true;
         v.bottom = {bx, y, bw, h};
     }
+    return v;
+}
+
+// The views for `layout`; with Layout::Auto, from `av`. BigSmall: the small screen always beside the big one, in a
+// black strip of its own, never over it (over its corner it would hide the touch screen's buttons there): the big one
+// at the window's full height when the strip left over is wide enough (a 16:9 window holds a 4:3 screen and a strip
+// of a third of it), else both made smaller to fit side by side.
+// `framed` (the decorated frame): a margin round the screens for the frame to sit in, and a wider gap between them.
+// `console`: the model of the console both screens together are shown in (-1: none); `always`: Layout::Auto shows both.
+inline Views views_for(float win_w, float win_h, Layout layout, AutoView av, bool stretch = false, int wide_extra = 0,
+                       int wide_layer = 1, bool framed = false, int console = -1, bool always = false) {
+    if (console >= 0 && !stretch &&
+        (layout == Layout::Both || (layout == Layout::Auto && (always || av.mode == AutoView::Stacked))))
+        if (const Views v = console_views(win_w, win_h, console); v.console >= 0) return v;
+    if (framed && !stretch) {
+        const float m = std::max(18.0f, win_h * 0.045f);
+        Views v = views_for(std::max(1.0f, win_w - 2 * m), std::max(1.0f, win_h - 2 * m), layout, av, false, wide_extra,
+                            wide_layer, false);
+        for (Rect* r : {&v.top, &v.bottom}) r->x += m, r->y += m;
+        if (v.small_layer >= 0) {  // (and the gap between them as wide as that margin: each has its own frame)
+            Rect& big = v.small_layer == 0 ? v.bottom : v.top;
+            Rect& little = v.small_layer == 0 ? v.top : v.bottom;
+            const float extra = std::max(0.0f, m - (little.x - (big.x + big.w)));
+            big.x -= extra / 2, little.x += extra / 2;
+        }
+        return v;
+    }
+    if (layout != Layout::Auto) return compute_views(win_w, win_h, layout, stretch, wide_extra, wide_layer);
+    const Layout single = av.main == 0 ? Layout::Top : Layout::Bottom;
+    if (av.mode == AutoView::Single) return compute_views(win_w, win_h, single, stretch, wide_extra, wide_layer);
+    if (av.mode == AutoView::Stacked) return compute_views(win_w, win_h, Layout::Both, stretch, wide_extra, wide_layer);
+    constexpr float kW = 256, kH = 192;
+    const int small = 1 - av.main;
+    const float main_w = kW + (av.main == wide_layer ? 2.0f * float(wide_extra) : 0.0f);
+    const float small_w = kW + (small == wide_layer ? 2.0f * float(wide_extra) : 0.0f);
+    Views v = compute_views(win_w, win_h, single, false, wide_extra, wide_layer);
+    const float gap = std::max(6.0f, win_h * 0.01f);
+    constexpr float kMinSmall = 0.3f, kMaxSmall = 0.5f;  // the small screen's width, of the big one's
+    // The big screen at full height if that leaves a strip of at least kMinSmall beside it; else smaller, to fit both.
+    float scale = std::min(win_h / kH, (win_w - 3 * gap) / (main_w * (1 + kMinSmall)));
+    scale = std::max(scale, 0.0f);
+    Rect big{0, (win_h - kH * scale) / 2, main_w * scale, kH * scale}, little;
+    const float sw = std::min(win_w - big.w - 3 * gap, big.w * kMaxSmall), sh = sw * kH / small_w;
+    big.x = (win_w - (big.w + gap + sw)) / 2;
+    little = {big.x + big.w + gap, big.y, sw, sh};
+    v.top_shown = v.bottom_shown = true;
+    (av.main == 0 ? v.top : v.bottom) = big;
+    (av.main == 0 ? v.bottom : v.top) = little;
+    v.small_layer = small;
     return v;
 }
 

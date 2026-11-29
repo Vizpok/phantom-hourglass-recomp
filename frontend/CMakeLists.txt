@@ -68,7 +68,7 @@ if(ANDROID)
   # SDL's Android activity loads the program as libmain.so and calls its SDL_main.
   add_library(main SHARED src/main.cpp src/game_module.cpp src/ph_hooks.cpp src/ph_stick.cpp src/ph_temple.cpp src/ph_text.cpp
               ${PH_HD_FONT_SRC} src/png.cpp src/android_bridge.cpp src/gl_present.cpp src/gles_compat.cpp
-              src/achievements.cpp)
+              src/achievements.cpp src/menu.cpp src/controls.cpp src/controls_page.cpp src/rom_sprites.cpp)
   target_include_directories(main PRIVATE src ${CMAKE_SOURCE_DIR}/third_party/stb)
   target_compile_options(main PRIVATE -O2)
   target_link_libraries(main PRIVATE ntr_runtime ntr_common SDL3::SDL3-static android log
@@ -131,7 +131,7 @@ endif()
 
 # ---- the program ----
 add_executable(PhantomHourglass src/main.cpp src/game_module.cpp src/ph_hooks.cpp src/ph_stick.cpp src/ph_temple.cpp src/ph_text.cpp
-               ${PH_HD_FONT_SRC} src/png.cpp src/gl_present.cpp src/menu.cpp src/achievements.cpp)
+               ${PH_HD_FONT_SRC} src/png.cpp src/gl_present.cpp src/menu.cpp src/controls.cpp src/controls_page.cpp src/achievements.cpp src/rom_sprites.cpp)
 target_compile_definitions(PhantomHourglass PRIVATE "PH_BUILD_LABEL=\"${PH_BUILD_LABEL}\"")
 target_include_directories(PhantomHourglass PRIVATE src ${CMAKE_SOURCE_DIR}/third_party/stb)
 set_target_properties(PhantomHourglass PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
@@ -200,7 +200,14 @@ endif()
 if(WIN32)
   enable_language(RC)
   target_sources(PhantomHourglass PRIVATE app.rc)
-  set_source_files_properties(app.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/res/app.ico)
+  # The program's icon: ours, or the game's own picture of the hourglass where tools/hourglass/icono_rom.py has read it
+  # from the builder's ROM (extracted/ is never committed, and a build with it is not for sharing).
+  set(PH_LOCAL_ICON ${PROJECT_SOURCE_DIR}/extracted/icon.ico)
+  if(EXISTS ${PH_LOCAL_ICON})
+    set_source_files_properties(app.rc PROPERTIES OBJECT_DEPENDS ${PH_LOCAL_ICON} COMPILE_DEFINITIONS PH_LOCAL_ICON)
+  else()
+    set_source_files_properties(app.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/res/app.ico)
+  endif()
   target_link_libraries(PhantomHourglass PRIVATE opengl32 user32 advapi32 shell32 ws2_32 iphlpapi)
   # A windowed program (no console window behind it); its output still goes to a redirected stdout/stderr.
   if(MSVC)

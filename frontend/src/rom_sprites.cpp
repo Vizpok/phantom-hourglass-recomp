@@ -1,0 +1,370 @@
+#include "rom_sprites.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <map>
+
+namespace ph {
+namespace {
+
+uint16_t u16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
+uint32_t u32(const uint8_t* p) { return uint32_t(p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24)); }
+
+struct Bytes {
+    const uint8_t* p = nullptr;
+    size_t n = 0;
+    bool ok(size_t off, size_t len) const { return p && off <= n && len <= n - off; }
+};
+
+// ---- NitroFS: the ROM's file tree (FNT names, FAT offsets) ----
+bool find_file(const std::vector<uint8_t>& rom, const std::string& want, Bytes& out) {
+    if (rom.size() < 0x200) return false;
+    const uint8_t* r = rom.data();
+    const uint32_t fnt = u32(r + 0x40), fat = u32(r + 0x48), fat_size = u32(r + 0x4C);
+    if (fnt >= rom.size() || fat >= rom.size()) return false;
+    struct Walk {
+        const std::vector<uint8_t>& rom;
+        uint32_t fnt, fat, fat_size;
+        const std::string& want;
+        Bytes& out;
+        int depth = 0;
+        bool dir(uint16_t id, const std::string& path) {
+            if (++depth > 32) return false;
+            const size_t e = fnt + size_t(id & 0xFFF) * 8;
+            if (e + 8 > rom.size()) return false;
+            size_t p = fnt + u32(&rom[e]);
+            uint16_t fid = u16(&rom[e + 4]);
+            while (p < rom.size()) {
+                const uint8_t t = rom[p++];
+                if (t == 0) break;
+                const size_t len = t & 0x7F;
+                if (p + len > rom.size()) return false;
+                const std::string name(reinterpret_cast<const char*>(&rom[p]), len);
+                p += len;
+                if (t & 0x80) {
+                    if (p + 2 > rom.size()) return false;
+                    const uint16_t sub = u16(&rom[p]);
+                    p += 2;
+                    const std::string sub_path = path + name + "/";
+                    if (want.compare(0, sub_path.size(), sub_path) == 0 && dir(sub, sub_path)) return true;
+                } else {
+                    if (path + name == want) {
+                        const size_t fe = fat + size_t(fid) * 8;
+                        if (size_t(fid) * 8 + 8 > fat_size || fe + 8 > rom.size()) return false;
+                        const uint32_t s = u32(&rom[fe]), en = u32(&rom[fe + 4]);
+                        if (s > en || en > rom.size()) return false;
+                        out = {rom.data() + s, size_t(en - s)};
+                        return true;
+                    }
+                    fid++;
+                }
+            }
+            return false;
+        }
+    } w{rom, fnt, fat, fat_size, want, out};
+    return w.dir(0xF000, "/");
+}
+
+// ---- LZ77 (type 0x10) ----
+std::vector<uint8_t> lz10(const Bytes& in) {
+    if (in.n < 4 || in.p[0] != 0x10) return std::vector<uint8_t>(in.p, in.p + in.n);
+    const size_t size = in.p[1] | (in.p[2] << 8) | (in.p[3] << 16);
+    std::vector<uint8_t> out;
+    out.reserve(size);
+    size_t p = 4;
+    while (out.size() < size && p < in.n) {
+        const uint8_t flags = in.p[p++];
+        for (int bit = 0; bit < 8 && out.size() < size; bit++) {
+            if (flags & (0x80 >> bit)) {
+                if (p + 2 > in.n) return out;
+                const int len = (in.p[p] >> 4) + 3, disp = ((in.p[p] & 0xF) << 8 | in.p[p + 1]) + 1;
+                p += 2;
+                if (size_t(disp) > out.size()) return out;
+                for (int i = 0; i < len; i++) out.push_back(out[out.size() - size_t(disp)]);
+            } else {
+                if (p >= in.n) return out;
+                out.push_back(in.p[p++]);
+            }
+        }
+    }
+    return out;
+}
+
+// ---- NARC: its files ----
+std::vector<Bytes> narc(const std::vector<uint8_t>& d) {
+    std::vector<Bytes> files;
+    if (d.size() < 0x10 || std::memcmp(d.data(), "NARC", 4) != 0) return files;
+    size_t p = u16(&d[0xC]);
+    if (p + 12 > d.size() || std::memcmp(&d[p], "BTAF", 4) != 0) return files;
+    const uint32_t btaf = u32(&d[p + 4]);
+    const uint16_t count = u16(&d[p + 8]);
+    const size_t entries = p + 12;
+    p += btaf;
+    if (p + 8 > d.size() || std::memcmp(&d[p], "BTNF", 4) != 0) return files;
+    p += u32(&d[p + 4]);
+    if (p + 8 > d.size() || std::memcmp(&d[p], "GMIF", 4) != 0) return files;
+    const size_t base = p + 8;
+    for (uint16_t i = 0; i < count; i++) {
+        if (entries + i * 8 + 8 > d.size()) break;
+        const uint32_t s = u32(&d[entries + i * 8]), e = u32(&d[entries + i * 8 + 4]);
+        if (s > e || base + e > d.size()) continue;
+        files.push_back({d.data() + base + s, size_t(e - s)});
+    }
+    return files;
+}
+
+size_t find_tag(const Bytes& b, const char* tag) {
+    for (size_t i = 0; i + 4 <= b.n; i++)
+        if (std::memcmp(b.p + i, tag, 4) == 0) return i;
+    return SIZE_MAX;
+}
+
+struct Palette {
+    std::vector<uint32_t> colors;  // 0xAABBGGRR, opaque
+};
+bool nclr(const Bytes& b, Palette& out) {
+    const size_t t = find_tag(b, "TTLP");
+    if (t == SIZE_MAX || !b.ok(t, 24)) return false;
+    const uint32_t size = u32(b.p + t + 16), off = u32(b.p + t + 20);
+    if (!b.ok(t + 8 + off, size)) return false;
+    for (uint32_t i = 0; i + 1 < size; i += 2) {
+        const uint16_t c = u16(b.p + t + 8 + off + i);
+        const uint32_t r = (c & 31) * 255 / 31, g = ((c >> 5) & 31) * 255 / 31, bl = ((c >> 10) & 31) * 255 / 31;
+        out.colors.push_back(0xFF000000u | (bl << 16) | (g << 8) | r);
+    }
+    return true;
+}
+
+struct Tiles {
+    int bpp = 4;
+    std::vector<uint8_t> px;  // 64 indices per tile
+};
+bool ncgr(const Bytes& b, Tiles& out) {
+    const size_t t = find_tag(b, "RAHC");
+    if (t == SIZE_MAX || !b.ok(t, 32)) return false;
+    out.bpp = u32(b.p + t + 12) == 3 ? 4 : 8;
+    const uint32_t size = u32(b.p + t + 24), off = u32(b.p + t + 28);
+    if (!b.ok(t + 8 + off, size)) return false;
+    const uint8_t* raw = b.p + t + 8 + off;
+    if (out.bpp == 4) {
+        out.px.resize(size_t(size) * 2);
+        for (uint32_t i = 0; i < size; i++) out.px[i * 2] = raw[i] & 15, out.px[i * 2 + 1] = raw[i] >> 4;
+    } else {
+        out.px.assign(raw, raw + size);
+    }
+    return true;
+}
+
+struct Oam {
+    uint16_t a0, a1, a2;
+};
+bool ncer(const Bytes& b, int cell, std::vector<Oam>& out, int& mapping) {
+    const size_t t = find_tag(b, "KBEC");
+    if (t == SIZE_MAX || !b.ok(t, 20)) return false;
+    const uint16_t count = u16(b.p + t + 8), ext = u16(b.p + t + 10);
+    const uint32_t cells_off = u32(b.p + t + 12);
+    mapping = int(u32(b.p + t + 16));
+    if (cell < 0 || cell >= count) return false;
+    const size_t base = t + 8 + cells_off, stride = ext == 1 ? 16 : 8;
+    if (!b.ok(base + size_t(cell) * stride, 8)) return false;
+    const uint16_t n = u16(b.p + base + size_t(cell) * stride);
+    const uint32_t oam_off = u32(b.p + base + size_t(cell) * stride + 4);
+    const size_t oams = base + size_t(count) * stride + oam_off;
+    for (uint16_t i = 0; i < n; i++) {
+        if (!b.ok(oams + i * 6, 6)) return false;
+        out.push_back({u16(b.p + oams + i * 6), u16(b.p + oams + i * 6 + 2), u16(b.p + oams + i * 6 + 4)});
+    }
+    return true;
+}
+
+// One cell put together as the DS would (1D tile mapping; the first OAM entry on top).
+struct Image {
+    int w = 0, h = 0;
+    std::vector<uint32_t> px;
+};
+Image render_cell(const std::vector<Oam>& oams, const Tiles& tiles, const Palette& pal, int mapping) {
+    static const int kSize[3][4][2] = {{{8, 8}, {16, 16}, {32, 32}, {64, 64}},
+                                       {{16, 8}, {32, 8}, {32, 16}, {64, 32}},
+                                       {{8, 16}, {8, 32}, {16, 32}, {32, 64}}};
+    struct Part { int x, y, w, h; Oam o; };
+    std::vector<Part> parts;
+    for (const Oam& o : oams) {
+        const int shape = (o.a0 >> 14) & 3;
+        if (shape == 3) continue;
+        int y = o.a0 & 0xFF, x = o.a1 & 0x1FF;
+        if (y >= 128) y -= 256;
+        if (x >= 256) x -= 512;
+        parts.push_back({x, y, kSize[shape][(o.a1 >> 14) & 3][0], kSize[shape][(o.a1 >> 14) & 3][1], o});
+    }
+    Image img;
+    if (parts.empty()) return img;
+    int x0 = 1 << 20, y0 = 1 << 20, x1 = -(1 << 20), y1 = -(1 << 20);
+    for (const Part& p : parts) x0 = std::min(x0, p.x), y0 = std::min(y0, p.y), x1 = std::max(x1, p.x + p.w), y1 = std::max(y1, p.y + p.h);
+    img.w = x1 - x0, img.h = y1 - y0;
+    if (img.w <= 0 || img.h <= 0 || img.w > 512 || img.h > 512) return Image{};
+    img.px.assign(size_t(img.w) * size_t(img.h), 0);
+    const size_t tile_px = 64, ntiles = tiles.px.size() / tile_px;
+    for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
+        const Part& p = *it;
+        int tile = (p.o.a2 & 0x3FF) << std::clamp(mapping, 0, 3);
+        if (tiles.bpp == 8) tile /= 2;
+        const int palno = (p.o.a2 >> 12) & 15;
+        const bool affine = (p.o.a0 & 0x100) != 0;
+        const bool hflip = !affine && ((p.o.a1 >> 12) & 1), vflip = !affine && ((p.o.a1 >> 13) & 1);
+        const int tw = p.w / 8;
+        for (int ty = 0; ty < p.h / 8; ty++)
+            for (int tx = 0; tx < tw; tx++) {
+                const size_t ti = size_t(tile + ty * tw + tx);
+                if (ti >= ntiles) continue;
+                for (int yy = 0; yy < 8; yy++)
+                    for (int xx = 0; xx < 8; xx++) {
+                        const uint8_t c = tiles.px[ti * tile_px + size_t(yy * 8 + xx)];
+                        if (c == 0) continue;
+                        const size_t idx = size_t(c) + (tiles.bpp == 4 ? size_t(palno) * 16 : 0);
+                        if (idx >= pal.colors.size()) continue;
+                        int dx = tx * 8 + xx, dy = ty * 8 + yy;
+                        if (hflip) dx = p.w - 1 - dx;
+                        if (vflip) dy = p.h - 1 - dy;
+                        img.px[size_t(p.y - y0 + dy) * size_t(img.w) + size_t(p.x - x0 + dx)] = pal.colors[idx];
+                    }
+            }
+    }
+    return img;
+}
+
+}  // namespace
+
+SpriteAtlas build_sprite_atlas(const std::vector<uint8_t>& rom, const std::vector<SpriteRef>& refs) {
+    struct Archive {
+        bool ok = false;
+        std::vector<uint8_t> data;
+        Palette pal;
+        Tiles tiles;
+        Bytes cer;
+    };
+    std::map<std::string, Archive> archives;
+    std::vector<Image> images;
+    for (const SpriteRef& r : refs) {
+        Archive& a = archives[r.file];
+        if (a.data.empty() && !a.ok) {
+            Bytes f;
+            if (find_file(rom, r.file, f)) {
+                a.data = lz10(f);
+                for (const Bytes& sub : narc(a.data)) {
+                    if (sub.n < 4) continue;
+                    if (!std::memcmp(sub.p, "RLCN", 4) && a.pal.colors.empty()) nclr(sub, a.pal);
+                    else if (!std::memcmp(sub.p, "RGCN", 4) && a.tiles.px.empty()) ncgr(sub, a.tiles);
+                    else if (!std::memcmp(sub.p, "RECN", 4) && !a.cer.p) a.cer = sub;
+                }
+                a.ok = !a.pal.colors.empty() && !a.tiles.px.empty() && a.cer.p;
+            }
+            if (a.data.empty()) a.data.push_back(0);  // (looked for)
+        }
+        std::vector<Oam> oams;
+        int mapping = 0;
+        images.push_back(a.ok && ncer(a.cer, r.cell, oams, mapping) ? render_cell(oams, a.tiles, a.pal, mapping) : Image{});
+    }
+    // Shelf packing into a 512-wide atlas, a pixel of space round each (no bleeding with linear scaling).
+    SpriteAtlas atlas;
+    atlas.width = 512;
+    int x = 1, y = 1, row = 0;
+    for (const Image& im : images) {
+        SpriteRect rc;
+        if (im.w > 0) {
+            if (x + im.w + 1 > atlas.width) x = 1, y += row + 2, row = 0;
+            rc = {x, y, im.w, im.h};
+            x += im.w + 2;
+            row = std::max(row, im.h);
+        }
+        atlas.rects.push_back(rc);
+    }
+    atlas.height = 1;
+    while (atlas.height < y + row + 2) atlas.height *= 2;
+    atlas.rgba.assign(size_t(atlas.width) * size_t(atlas.height), 0);
+    for (size_t i = 0; i < images.size(); i++) {
+        const Image& im = images[i];
+        const SpriteRect& rc = atlas.rects[i];
+        for (int yy = 0; yy < im.h; yy++)
+            std::memcpy(&atlas.rgba[size_t(rc.y + yy) * size_t(atlas.width) + size_t(rc.x)], &im.px[size_t(yy) * size_t(im.w)],
+                        size_t(im.w) * 4);
+    }
+    return atlas;
+}
+
+// NFTR: FINF (where the rest is), CGLP (the letters, packed bits row by row), CWDH (each one's widths), CMAP (which
+// letter each character is).
+RomFont load_rom_font(const std::vector<uint8_t>& rom, const std::string& file) {
+    RomFont font;
+    Bytes f;
+    if (!find_file(rom, file, f)) return font;
+    const std::vector<uint8_t> data = lz10(f);
+    const Bytes b{data.data(), data.size()};
+    if (!b.ok(0, 16) || std::memcmp(b.p, "RTFN", 4) != 0) return font;
+    const size_t finf = u16(b.p + 12);
+    if (!b.ok(finf, 28) || std::memcmp(b.p + finf, "FNIF", 4) != 0) return font;
+    if (b.p[finf + 15] != 1) return font;  // (its characters are UTF-16: Latin-1 is its first 256)
+    const size_t cglp = u32(b.p + finf + 16);  // (each points past its section's tag and size)
+    if (cglp < 8 || !b.ok(cglp, 8)) return font;
+    const int cw = b.p[cglp], ch = b.p[cglp + 1], bpp = b.p[cglp + 6];
+    const size_t cell = u16(b.p + cglp + 2);
+    if (cw < 1 || ch < 1 || cw > 64 || ch > 64 || bpp < 1 || bpp > 8 || cell * 8 < size_t(cw * ch * bpp)) return font;
+    const size_t section = u32(b.p + cglp - 4), pictures = cglp + 8;
+    if (section < 16 || !b.ok(cglp - 8, section)) return font;
+    const size_t count = (section - 16) / cell;
+
+    std::array<int, 256> index;
+    index.fill(-1);
+    size_t at = u32(b.p + finf + 24);
+    for (int guard = 0; at >= 8 && guard < 64 && b.ok(at, 12); guard++) {
+        const int first = u16(b.p + at), last = u16(b.p + at + 2), type = u16(b.p + at + 4);
+        const size_t map = at + 12;
+        if (type == 0 && b.ok(map, 2)) {
+            for (int c = first; c <= std::min(last, 255); c++) index[size_t(c)] = u16(b.p + map) + (c - first);
+        } else if (type == 1) {
+            for (int c = first; c <= std::min(last, 255); c++) {
+                if (!b.ok(map + size_t(c - first) * 2, 2)) break;
+                if (const int g = u16(b.p + map + size_t(c - first) * 2); g != 0xFFFF) index[size_t(c)] = g;
+            }
+        } else if (type == 2 && b.ok(map, 2)) {
+            const size_t n = u16(b.p + map);
+            for (size_t i = 0; i < n && b.ok(map + 2 + i * 4, 4); i++)
+                if (const int c = u16(b.p + map + 2 + i * 4); c < 256) index[size_t(c)] = u16(b.p + map + 4 + i * 4);
+        }
+        at = u32(b.p + at + 8);
+    }
+
+    RomFont out;
+    out.cell_w = cw, out.cell_h = ch;
+    out.atlas_w = 16 * (cw + 2), out.atlas_h = 16 * (ch + 2);
+    out.coverage.assign(size_t(out.atlas_w) * size_t(out.atlas_h), 0);
+    const int top = (1 << bpp) - 1;
+    for (int c = 0; c < 256; c++) {
+        const int g = index[size_t(c)];
+        if (g < 0 || size_t(g) >= count) continue;
+        RomFont::Glyph& out_g = out.glyph[size_t(c)];
+        out_g.ok = true, out_g.width = cw, out_g.advance = cw;
+        size_t w = u32(b.p + finf + 20);
+        for (int guard = 0; w >= 8 && guard < 64 && b.ok(w, 8); guard++) {
+            const int first = u16(b.p + w), last = u16(b.p + w + 2);
+            if (g >= first && g <= last) {
+                if (const size_t e = w + 8 + size_t(g - first) * 3; b.ok(e, 3))
+                    out_g.left = int8_t(b.p[e]), out_g.width = std::min<int>(b.p[e + 1], cw), out_g.advance = int8_t(b.p[e + 2]);
+                break;
+            }
+            w = u32(b.p + w + 4);
+        }
+        const uint8_t* bits = b.p + pictures + size_t(g) * cell;
+        for (int y = 0; y < ch; y++)
+            for (int x = 0; x < cw; x++) {
+                int v = 0;
+                for (int k = 0; k < bpp; k++) {
+                    const int bit = (y * cw + x) * bpp + k;
+                    v = v << 1 | ((bits[bit / 8] >> (7 - bit % 8)) & 1);
+                }
+                out.coverage[size_t(out.cell_y(c) + y) * size_t(out.atlas_w) + size_t(out.cell_x(c) + x)] = uint8_t(v * 255 / top);
+            }
+    }
+    return out.glyph['A'].ok && out.glyph['a'].ok ? out : font;
+}
+
+}  // namespace ph

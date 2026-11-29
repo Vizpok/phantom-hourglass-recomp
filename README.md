@@ -9,6 +9,8 @@ ARM9 code is statically recompiled to C and compiled ahead of time instead of em
 > [Daniel Guillot](https://github.com/dguillot-gh/phantom-hourglass-recomp)**, who made it: go there for the original, its
 > downloads and its news. Only the Windows version is played and checked here; the Android one is Daniel's and is not
 > tested with these changes.
+>
+> Where each change is, for whoever wants one of them: **[guide to the changes](docs/PC-IMPROVEMENTS.md)**.
 
 > **No game data is included.** The game is built from your own dump, on your own PC or phone. The downloads
 > (`PhantomHourglass.exe`, `PhantomHourglass.apk`) contain only the program. If you build it yourself (below), please

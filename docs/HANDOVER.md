@@ -49,7 +49,7 @@ A native port of *The Legend of Zelda: Phantom Hourglass* (Nintendo DS, USA, gam
   (forked from JonathanDC64/FFCCEOT-Recomp); ours are tagged `// ph patch`.
 - `frontend/`: the program. `main.cpp` (SDL3 window, input, game thread, save files, settings.ini, Continue/resume,
   menus wiring), `gl_present.cpp` (draws the runtime's GL texture; desktop GL 4.3/3.3 or GLES 3.2 on the phone),
-  `menu.cpp` (PC F1 side menu), `layout.hpp` (screen placement, touch mapping, widescreen), `ph_hooks.cpp` (PH hooks),
+  `menu.cpp` (PC: the Esc pause page, the F1 side pages), `controls.hpp` (what each key, mouse button and gamepad button does: the actions' table, its defaults, `controls.ini`, conflicts; no SDL calls), `controls_page.cpp` (the menu's Controls page: Simple, Advanced, Dynamic), `console_buttons.hpp` (where the drawn consoles' buttons are, for that page), `stylus.hpp` (a touch stays on the touch screen; the mouse kept there), `game_pause.hpp` (the game's own pause opens and closes with the menu: the game is let run for the frames it takes, with Start held and not latched -- `pressed` waits for the game to read it, however late, and opened it again), `sand_glass.hpp` (the showcase's hourglass: the glass of the game's picture filled grain by grain, above what is left and below what is gone), `autosave.hpp` (when the program saves by itself: so much of play, at a moment with the HUD; the state is taken on the game's thread, 4 ms, and packed and written on another, `auto-1` the newest), `hd_layout.hpp` (where the HD text's letters go: a word begins where the game's does), `tr.hpp` (English or Spanish), `achievements_es.hpp`, `layout.hpp` (screen placement, touch mapping, widescreen, the console's places), `console_shader.hpp` (the consoles drawn round both screens), `frame_colors.hpp`, `ph_hooks.cpp` (PH hooks),
   `ph_stick.cpp` (analog stick), `gles_compat.cpp` (desktop-GL calls emulated on GLES, function loading),
   `android_bridge.cpp` (JNI for the Android app).
 - `android/`: Gradle app `com.phrecomp.ph`. `LauncherActivity` (start screen: ROM/save import, Continue, Play),
@@ -91,8 +91,8 @@ All scripts take `-DryRun`. Run from the workspace with `powershell -NoProfile -
 | `scripts/6-INSTALL-PHONE.ps1` | installs the APK, pushes the ROM into the app, a save only if the phone has none |
 
 PC program options (`PhantomHourglass.exe <rom> ...`): `--renderer software|gpu|compute`, `--scale 2|4|6|8`,
-`--wide`, `--textures pixels|smooth|sharp`, `--fixes 0-3`, `--continue`, `--data-dir D`, `--save-file F`,
-`--input-script S`, `--exit-after-frames N`, `--unpaced`, `--fullscreen`. PC keys: F1/Esc menu, F5/F8 save/load
+`--wide`, `--textures pixels|smooth|sharp`, `--fixes 0-3`, `--frame none|simple|ds|mixed`, `--ds-model ds|lite|dsi|xl`, `--frame-color C`, `--continue`, `--data-dir D`, `--save-file F`,
+`--input-script S`, `--exit-after-frames N`, `--unpaced`, `--fullscreen`. PC keys: Esc pause, F1 settings, F5/F8 save/load
 state, F9 continue, Tab/F2 screens, F3 smooth, F4 FPS, F11 fullscreen, F12 screenshot, \` fast-forward, M mic, C lid.
 
 ### Checks that need no build
@@ -247,6 +247,14 @@ texture filtering over to Compute; make Compute the default where it is availabl
   several blended frames per game frame.
 - **Text boxes / 2D**: drawn at the DS's 256x192 and enlarged. A pixel-art upscaling filter (xBRZ/ScaleFX) on the 2D
   layers in the compositor is the cheaper big win; true HD text would hook the game's text drawing (decomp message code).
+- **HD text on Europe dumps**: its seven hooks are mapped from the USA ones by index in functions.txt (same sizes,
+  31 of 31 neighbours alike); the OAM manager is at 0x02063E4C there (`ph::set_text_release`).
+- **The game's pause** shows in `Frame::veiled`: twelve 64x64 sprites with one picture over all of engine A (they are read
+  from OAM, whatever the renderer). In widescreen the compositor repeats that pattern's column at the sides (`uVeil`), and
+  fills them beside a door's circle (`uIris`) and the bars of a cutscene (`uWideScene`).
+- **The icon**: ours (`tools/hourglass/icono.py`), or the game's picture read from the builder's ROM
+  (`tools/hourglass/icono_rom.py` -> `extracted/icon.ico`, never committed; such a build is not for sharing). The window's
+  icon is always the game's picture, read at run time.
 - **HD texture packs** (later): hash textures in the texture cache and substitute.
 - **Release**: the owner wants a solid baseline, then makes the repository public themself. README pictures are done;
   update them when Compute works on the phone.
@@ -260,6 +268,12 @@ texture filtering over to Compute; make Compute the default where it is availabl
 - On the phone, the app runs in process `com.phrecomp.ph:game`; `adb logcat --pid` needs that process's pid.
 - `third_party/CMakeLists.txt` patches fail the configure loudly if melonDS changes; keep patches exact-text.
 - The engine is a credited GPL-3 fork of FFCCEOT-Recomp; melonDS is GPL-3. NOTICE.md lists credits.
-- Settings live in `settings.ini` (PC data dir) and Android SharedPreferences `ph_pad` (renderer `gpu`/`compute`,
-  `scale`, `wide`, `textures`, `fixes`, `stick`, layout keys); `GameActivity.getArguments()` turns the prefs into
+- Keys and gamepad buttons go through `ph::Controls` (`controls.hpp`): a new one is an `Action` with its id, its
+  default, its names (`controls_page.cpp`) and what it does (`main.cpp`: `press`, or held: `live`). `test_controls` holds
+  the defaults to what they always did. The menu's own keys are fixed (`Menu::uses`, `menu_key_for`), Esc is always the
+  pause, and the pause always keeps a gamepad button. Scripts: `bind a.keys=j`, and for a picture of the page
+  `menu controls simple|advanced|dynamic[-pad][-ask] LINE REDRAWS f.png`.
+- Settings live in `settings.ini`, the changed controls in `controls.ini` (PC data dir) and Android SharedPreferences
+  `ph_pad` (renderer `gpu`/`compute`, `scale`, `wide`, `textures`, `fixes`, `stick`, layout keys);
+  `GameActivity.getArguments()` turns the prefs into
   command-line options.

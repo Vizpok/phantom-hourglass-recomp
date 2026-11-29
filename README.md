@@ -24,10 +24,11 @@ ARM9 code is statically recompiled to C and compiled ahead of time instead of em
 - Software, OpenGL and Compute renderers, up to 8x on PC and 4x on Android
 - Widescreen (16:9 and 21:9) with Compute
 - HD dialogue text (vector font at screen resolution)
-- 67 offline achievements with a Trophies viewer (matching RetroAchievements set #14323)
-- 12 save-state slots, plus Continue from where you quit
+- 67 offline achievements with a Trophies viewer (matching RetroAchievements set #14323), in English or Spanish
+- 12 save-state slots, plus Continue from where you quit, and (PC) the last four autosaves, one every five minutes of play
+  (Settings: 5, 10, 15 or 30 minutes, or none)
 - Language selector: English, French and Spanish, plus German and Italian on Europe dumps
-- Touch, keyboard and gamepad; analog-stick movement; mic and blow buttons
+- Touch, keyboard and gamepad, every key and button of them to choose on PC; analog-stick movement; mic and blow buttons
 - Android: movable on-screen controls, portrait mode with both screens stacked
 - Android: a minimap of the other screen in the bottom-left corner (landscape), like a game's corner map: tap it to
   swap the screens, hold it to move it, pinch it to resize it, or hide it with the MAP button. It moves above dialogue
@@ -152,8 +153,17 @@ Without Nix, install CMake 3.28+, Ninja, GCC and SDL3's build dependencies, then
 ## Controls
 
 **PC:** mouse is the stylus. Arrows = D-pad, X/Z/S/A = A/B/X/Y, Q/W = L/R, Enter/Right Shift = Start/Select.
-M = mic (shout), N = blow, C = close the lid. F1 or Esc opens the menu. F5/F8 save/load a state, F9 continues.
-Tab/F2 switch screens, F11 fullscreen, \` (hold) fast-forward. Gamepads work too.
+M = mic (shout), N = blow, C = close the lid. Esc pauses, and opens the game's own pause with it (a gamepad: click the left stick), F1 opens the settings. F5/F8
+save/load a state, F9 continues. The mouse stays on the touch screen while you play, as the DS's frame keeps the stylus
+(Esc frees it; Settings, Mouse).
+Tab (or the right mouse button, a gamepad's left trigger) swaps the two screens, F2 stacks them (in a drawn console, as the Auto layout does in the
+title, the menus and the shops; Settings, Frame: a DS, DS Lite, DSi or DSi XL in nine colours, also all the time), F11 fullscreen, \` (hold) fast-forward. Gamepads work too.
+
+Those are the defaults: **Controls** (Esc) changes every key, mouse button and gamepad button. *Simple* shows the map on a drawn DS,
+for the keyboard or the gamepad; *Advanced* lists every action with two keys and two gamepad buttons each, and the assists (WASD to
+move Link with J/K/U/I as A/B/X/Y, hold or toggle for the mic and fast-forward, the stick's dead zone); *Dynamic* is the DS
+itself: choose a button of it and press what should do it, and what you press pushes its buttons in. Esc is always the pause. The
+changes are in `controls.ini` (data folder); deleted, the defaults are back.
 
 **Android:** touch is the stylus. The small buttons are the menu (≡), TOP (top screen), ⟳ (portrait), MAP (the minimap), MIC, BLOW and
 LID.

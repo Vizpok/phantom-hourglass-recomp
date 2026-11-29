@@ -8,7 +8,7 @@ Zelda: Phantom Hourglass* is © Nintendo. This project is not affiliated with or
 
 | Part | Origin | Licence |
 |---|---|---|
-| `frontend/` (the program, its window, input, saves, icon), `frontend/config/azee`, `tools/gen_icon.py` | written for this project | GPL-3.0 |
+| `frontend/` (the program, its window, input, saves, icon), `frontend/config/azee`, `tools/hourglass` | written for this project | GPL-3.0 |
 | `recompiler/`, `runtime/`, `common/`, `cmake/`, `third_party/CMakeLists.txt`, `third_party/compat`, the `tools/` they use | [FFCCEOT-Recomp](https://github.com/JonathanDC64/FFCCEOT-Recomp) by JonathanDC64: its game-agnostic recompiler (`ntr-recomp`) and DS runtime (`ntr-runtime`), used as the engine of this fork with small changes (Phantom Hourglass ROM list, microphone input) | GPL-3.0 |
 | `third_party/melonDS` | [melonDS](https://github.com/melonDS-emu/melonDS) | GPL-3.0 |
 | `third_party/tinycc` (the C compiler that builds the game on the player's PC or phone: linked into `PhantomHourglass.exe`, and into its own `libphbuild.so` in the Android app) | [TinyCC](https://repo.or.cz/tinycc.git) (mob e9e9e7f, see `third_party/tinycc/SOURCE.txt`) | LGPL-2.1 (`third_party/tinycc/COPYING`) |

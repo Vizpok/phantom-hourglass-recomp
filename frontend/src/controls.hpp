@@ -1,5 +1,5 @@
-// What the keys, the mouse's buttons and a gamepad's do: the DS's buttons, moving Link, and the port's own (the pause,
-// save states, the screens, the microphone). The defaults are what they always did; what the player changes (the menu's
+// What the keys, the mouse's buttons and a gamepad's do: the DS's buttons, moving Link, what he does (the new controls:
+// ph_direct.hpp), and the port's own (the pause, save states, the screens, the microphone). The defaults are what they always did; what the player changes (the menu's
 // Controls page, controls_page.hpp) is kept in controls.ini, in the data folder. No SDL calls here: main.cpp says what
 // is held, and the tests too.
 #pragma once
@@ -21,6 +21,8 @@ enum class Action : int8_t {
     Shout, Blow, Lid, Swap, Stack,
     Pause, Settings, SaveState, LoadState, Continue, FastForward,
     Fullscreen, Smooth, Fps, Shot,
+    // The new controls', in ph::direct::Move's order; the item's button, the lock-on's. The items, turned to (in either way).
+    Slash, Thrust, Spin, Target, Roll, Act, Item, Lock, NextItem, PrevItem,
     Count, None = -1
 };
 constexpr int kActionCount = int(Action::Count), kDsButtons = 12;
@@ -29,6 +31,9 @@ constexpr ActionSet action_bit(Action a) { return a == Action::None ? 0 : Action
 constexpr ActionSet kDsButtonSet = (ActionSet(1) << kDsButtons) - 1;
 constexpr ActionSet kLinkSet = action_bit(Action::LinkUp) | action_bit(Action::LinkDown) | action_bit(Action::LinkLeft) |
                                action_bit(Action::LinkRight);
+constexpr int kFirstMove = int(Action::Slash), kMoveActions = int(Action::Item) - kFirstMove,  // (Item is not one)
+              kDirectActions = int(Action::Lock) + 1 - kFirstMove;             // (the new way's alone)
+constexpr ActionSet kMoveSet = ((ActionSet(1) << kMoveActions) - 1) << kFirstMove;
 
 // A key, a mouse button (not the left one: it is the stylus), a gamepad's button, or half of one of its axes.
 struct Binding {
@@ -52,15 +57,23 @@ constexpr int kSlotCount = 4, kPadSlot = 2;
 using Slots = std::array<Binding, size_t(kSlotCount)>;
 
 struct Controls {
-    std::array<Slots, size_t(kActionCount)> at;
+    std::array<Slots, size_t(kActionCount)> at;     // of the way of playing chosen
+    std::array<Slots, size_t(kActionCount)> other;  // and of the other one
+    bool direct = false;      // the new way (a stick and buttons: ph_direct.hpp); else the game's own, with a stylus
     bool mic_toggle = false;  // shouting and blowing: pressed on and off, not held
     bool ff_toggle = false;   // fast-forward too
-    int dead_zone = 1;        // the sticks': 0 small, 1 as it always was, 2 large
+    int dead_zone = 1;        // the sticks': 0 small, 1 as it always was, 2 large, 3 largest (one that drifts)
+    int aim_speed = 2;        // the new way's mark and pointer: 0 slowest .. 4 fastest (direct_touch.hpp)
     Controls();               // the defaults
     bool operator==(const Controls&) const = default;
     const Slots& operator[](Action a) const { return at[size_t(a)]; }
     Slots& operator[](Action a) { return at[size_t(a)]; }
 };
+
+// The way of playing: each keeps its own keys.
+void set_direct(Controls& c, bool on);
+// The defaults of one way or the other, everything else as it is in `c` (its other way's keys too).
+Controls restored(const Controls& c);
 
 // The action `b` does (None: nothing).
 Action action_of(const Controls& c, const Binding& b);

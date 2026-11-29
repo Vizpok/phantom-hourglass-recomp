@@ -232,6 +232,76 @@ Image render_cell(const std::vector<Oam>& oams, const Tiles& tiles, const Palett
     return img;
 }
 
+// A 4x4-compressed texture (index, palette, texels), 0xAABBGGRR; empty if they do not agree.
+Image decode_4x4(const Bytes& index, const Bytes& pal, const Bytes& tex, int width) {
+    Image img;
+    if (width < 4 || width % 4 || index.n < 2 || index.n > 0x4000) return img;
+    const int blocks = int(index.n / 2), across = width / 4;
+    if (blocks % across || tex.n < size_t(blocks) * 4) return img;
+    img.w = width, img.h = blocks / across * 4;
+    img.px.assign(size_t(img.w) * size_t(img.h), 0);
+    const auto color = [&](size_t i) -> std::array<int, 3> {
+        if (i * 2 + 2 > pal.n) return {0, 0, 0};
+        const uint16_t c = u16(pal.p + i * 2);
+        return {(c & 31) * 255 / 31, (c >> 5 & 31) * 255 / 31, (c >> 10 & 31) * 255 / 31};
+    };
+    for (int y = 0; y < img.h; y++)
+        for (int x = 0; x < img.w; x++) {
+            const size_t block = size_t(y / 4 * across + x / 4);
+            const int v = tex.p[block * 4 + size_t(y % 4)] >> (x % 4 * 2) & 3;
+            const uint16_t info = u16(index.p + block * 2);
+            const size_t base = size_t(info & 0x3FFF) * 2;
+            const int mode = info >> 14;
+            if (v == 3 && mode < 2) continue;  // (clear)
+            std::array<int, 3> c = color(base + size_t(v));
+            if (v >= 2 && (mode == 1 || mode == 3)) {  // (between the two)
+                const std::array<int, 3> a = color(base), b = color(base + 1);
+                const int part = mode == 1 ? 4 : v == 2 ? 5 : 3;
+                for (size_t k = 0; k < 3; k++) c[k] = (a[k] * part + b[k] * (8 - part)) / 8;
+            }
+            img.px[size_t(y) * size_t(img.w) + size_t(x)] = 0xFF000000u | uint32_t(c[2]) << 16 | uint32_t(c[1]) << 8 | uint32_t(c[0]);
+        }
+    return img;
+}
+
+// Half its size, without its empty edges: each pixel from four; its own black outline left out, and one drawn round it again.
+Image halved(const Image& from) {
+    int x0 = from.w, y0 = from.h, x1 = 0, y1 = 0;
+    const auto inside = [&](int x, int y) {  // (not clear, not the outline)
+        const uint32_t p = from.px[size_t(y) * size_t(from.w) + size_t(x)];
+        return (p >> 24) != 0 && int(p & 0xFF) + int(p >> 8 & 0xFF) + int(p >> 16 & 0xFF) > 60;
+    };
+    for (int y = 0; y < from.h; y++)
+        for (int x = 0; x < from.w; x++)
+            if (inside(x, y)) x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x + 1), y1 = std::max(y1, y + 1);
+    Image out;
+    if (x1 <= x0 || y1 <= y0) return out;
+    const int w = (x1 - x0 + 1) / 2, h = (y1 - y0 + 1) / 2;
+    out.w = w + 2, out.h = h + 2;
+    out.px.assign(size_t(out.w) * size_t(out.h), 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int n = 0, sum[3] = {};
+            for (int k = 0; k < 4; k++) {
+                const int fx = x0 + x * 2 + (k & 1), fy = y0 + y * 2 + (k >> 1);
+                if (fx >= from.w || fy >= from.h || !inside(fx, fy)) continue;
+                const uint32_t p = from.px[size_t(fy) * size_t(from.w) + size_t(fx)];
+                for (int i = 0; i < 3; i++) sum[i] += int(p >> (8 * i) & 0xFF);
+                n++;
+            }
+            if (n < 2) continue;
+            out.px[size_t(y + 1) * size_t(out.w) + size_t(x + 1)] =
+                0xFF000000u | uint32_t(sum[2] / n) << 16 | uint32_t(sum[1] / n) << 8 | uint32_t(sum[0] / n);
+        }
+    const std::vector<uint32_t> inner = out.px;
+    const auto full = [&](int x, int y) { return x >= 0 && y >= 0 && x < out.w && y < out.h && inner[size_t(y) * size_t(out.w) + size_t(x)] != 0; };
+    for (int y = 0; y < out.h; y++)
+        for (int x = 0; x < out.w; x++)
+            if (!full(x, y) && (full(x - 1, y) || full(x + 1, y) || full(x, y - 1) || full(x, y + 1)))
+                out.px[size_t(y) * size_t(out.w) + size_t(x)] = 0xFF000000u;
+    return out;
+}
+
 }  // namespace
 
 SpriteAtlas build_sprite_atlas(const std::vector<uint8_t>& rom, const std::vector<SpriteRef>& refs) {
@@ -245,6 +315,18 @@ SpriteAtlas build_sprite_atlas(const std::vector<uint8_t>& rom, const std::vecto
     std::map<std::string, Archive> archives;
     std::vector<Image> images;
     for (const SpriteRef& r : refs) {
+        if (r.texture_width > 0) {
+            Bytes f;
+            Image image;
+            if (find_file(rom, r.file, f)) {
+                const std::vector<uint8_t> data = lz10(f);
+                const std::vector<Bytes> parts = narc(data);
+                if (const size_t at = size_t(r.cell) * 3; at + 3 <= parts.size())
+                    image = halved(decode_4x4(parts[at], parts[at + 1], parts[at + 2], r.texture_width));
+            }
+            images.push_back(image);
+            continue;
+        }
         Archive& a = archives[r.file];
         if (a.data.empty() && !a.ok) {
             Bytes f;

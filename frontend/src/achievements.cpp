@@ -39,6 +39,7 @@ constexpr int32_t kRelHourglassCurrent = +0x2D4CC; // u32 current remaining sand
 // ItemManager field offsets (zeldaret/ph include/Item/ItemManager.hpp):
 constexpr uint32_t kImHourglassFrames  = 0x00Cu;  // u32 (max 90000 = 25:00)
 constexpr uint32_t kImEquippedFairy    = 0x010u;  // s32 (-1 None, 0 Courage, 1 Power, 2 Wisdom)
+constexpr uint32_t kImRupees           = 0x022u;  // u16
 constexpr uint32_t kImNumGems          = 0x024u;  // u8[3]: [0]=Courage, [1]=Power, [2]=Wisdom
 constexpr uint32_t kImTreasure         = 0x090u;  // s8[8]
 constexpr uint32_t kImFishCount        = 0x098u;  // u8[6]: [0..4] major species, [5] Stowfish
@@ -506,6 +507,7 @@ void Achievements::tick(const ntr::Runtime& rt, uint64_t now_ms) {
         for (int i = 0; i < 4; i++) progress_.item_flags[i] = item_flags[i];
         progress_.adv15 = adv[15];
         progress_.sand_frames = hourglass_max_frames;
+        progress_.rupees = peek16(rt, im_ptr + kImRupees);
         progress_.gems[0] = courage_gems, progress_.gems[1] = power_gems, progress_.gems[2] = wisdom_gems;
         for (int i = 0; i < 8; i++) progress_.treasure[i] = int8_t(peek8(rt, im_ptr + kImTreasure + uint32_t(i)));
 
@@ -538,7 +540,11 @@ void Achievements::tick(const ntr::Runtime& rt, uint64_t now_ms) {
         const uint32_t scene = (stage << 8) | uint32_t(room);
         const uint32_t raw_hg = rt.peek32(rel_addr(kRelHourglassCurrent));
         const uint32_t hourglass_cur = (raw_hg > 0u && raw_hg <= kMaxHourglassFrames) ? raw_hg : hourglass_max_frames;
-        progress_.sand_left = std::min(hourglass_cur, kMaxHourglassFrames);
+        // Out of the temple it is all there, whatever the game left written of it. (None left in the temple is none, not all of
+        // it: it had run down to here.)
+        if (stage != kStageTotOK) progress_.sand_left = std::min(hourglass_max_frames, kMaxHourglassFrames);
+        else if (raw_hg == 0u && progress_.sand_left < 600u && progress_.sand_frames) progress_.sand_left = 0;
+        else progress_.sand_left = std::min(hourglass_cur, kMaxHourglassFrames);
 
         // Read active player pointer for Dongorongo Link <-> Gongoron switch tracking
         const uint32_t player_ptr = rt.peek32(kPtrPlayer);

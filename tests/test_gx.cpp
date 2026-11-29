@@ -692,6 +692,26 @@ void test_rays_of_one_effect() {
             CHECK(param(out, 0x19, 2 * k + 1, 9) == want[k]);  // and the glow's own place in the world
         }
     }
+    // The glows of torches: a step towards the viewer, and then their place in view. One comes into it at the front of the
+    // run: the others stay on their torches, as they were all in one place by that step alone.
+    {
+        const auto torches = [](std::vector<Entry> s, const std::vector<uint32_t>& x) {
+            size_t n = 0, steps = 0;
+            for (size_t i = 0; i < s.size(); i++) {
+                if (s[i].op == 0x1C && i + 2 < s.size() && s[i + 2].op == 0x1C && s[i - 1].op == 0x15) s[i + 2].param = 0x4CD, steps++;
+                if (s[i].op == 0x19 && s[i].param == 0x2000) s[i].param = x[n++];
+            }
+            CHECK(n == x.size() && steps == x.size());
+            return s;
+        };
+        const auto a = torches(ray_scene(0, {0, 0}, false), {0x8000, 0x10000});
+        const auto b = torches(ray_scene(0, {0, 0, 0}, false), {0x400, 0x8400, 0x10400});
+        auto out = b;
+        const auto r = ntr::gx::blend(a, b, out, 1, 2);
+        CHECK(!r.cut && r.snapped == 0);
+        const uint32_t want[3] = {0x400, 0x8200, 0x10200};
+        for (int k = 0; k < 3; k++) CHECK(param(out, 0x1C, k, 2) == 0x4CD && param(out, 0x19, k, 9) == want[k]);
+    }
     // A newborn one set on the camera (its chunk pairs with nothing) is seen by the blended camera too.
     {
         const auto a = ray_scene(0, {0.2}, true);

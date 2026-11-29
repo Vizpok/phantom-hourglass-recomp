@@ -1,6 +1,7 @@
 // The Phantom Hourglass with its sand where the time is: the game's own picture of it (its collection screen's, read
 // from the player's ROM: rom_sprites.hpp), whose glass is filled pixel by pixel -- above with what is left of the sand,
-// below with what is gone -- and the sand falling. (No SDL, no OpenGL: tests/test_layout.cpp.)
+// below with what is gone -- and the sand falling. At rest, all of it, it lies below; when the time starts to go it is
+// turned over, and falls while the time goes. (No SDL, no OpenGL: tests/test_layout.cpp.)
 #pragma once
 
 #include <algorithm>
@@ -23,6 +24,43 @@ inline std::string sand_clock(uint32_t frames) {
     std::snprintf(out, sizeof out, "%u:%02u", sec / 60 % 1000, sec % 60);
     return out;
 }
+
+// How the hourglass is, from the time: at rest with all its sand, turned over when it starts to go (and back when it is all
+// there again), falling only while it goes: a place where the time does not count, a menu, stop it.
+class SandMotion {
+public:
+    static constexpr uint64_t kTurn = 700, kStill = 500;  // milliseconds: to turn it; without a change, it is stopped
+    struct Look {
+        float above = 0;    // of the sand, 0..1, in the upper bulb
+        bool falls = false;
+        float turn = 0;     // of the picture: 0..1 of half a turn, while it is turned over (its sand as it was, then)
+    };
+    Look frame(uint32_t left, uint32_t total, uint64_t now) {
+        left = std::min(left, total);
+        if (total != total_) known_ = false;  // (another hourglass: a state, a file; more sand for it)
+        if (known_ && left < left_) went_ = now, goes_ = true;
+        else if (!known_ || now - went_ > kStill || (left == total && left > left_)) goes_ = false;  // (or it is all there again)
+        const bool want = total > 0 && (left < total || goes_);
+        if (!known_) turned_ = want, turning_ = false;
+        known_ = true, left_ = left, total_ = total;
+        if (!turning_ && want != turned_) turning_ = true, from_ = now, turned_ = want;
+        Look l;
+        bool up = turned_;
+        if (turning_) {
+            const float t = float(now - from_) / float(kTurn);
+            if (t >= 1.0f) turning_ = false;
+            else l.turn = t * t * (3.0f - 2.0f * t), up = !turned_;
+        }
+        l.above = up && total ? (left > 0 ? float(left) / float(total) : 0.0f) : 0.0f;
+        l.falls = goes_ && turned_ && !turning_ && left > 0;
+        return l;
+    }
+
+private:
+    bool known_ = false, goes_ = false, turned_ = false, turning_ = false;  // (turned: the sand is above, or was)
+    uint32_t left_ = 0, total_ = 0;
+    uint64_t went_ = 0, from_ = 0;
+};
 
 class SandGlass {
 public:
@@ -111,9 +149,9 @@ public:
     int grains_above(float level) const { return share(level, above_.size()); }
     int grains_below(float level) const { return share(1.0f - std::clamp(level, 0.0f, 1.0f), below_.size()); }
 
-    // The picture (0xAABBGGRR, width() x height()) with `level` of the sand above and the rest below; falling, at the
-    // animation's `step` (one every tenth of a second or so), while there is any above.
-    const std::vector<uint32_t>& picture(float level, int step) {
+    // The picture (0xAABBGGRR, width() x height()) with `level` of the sand above and the rest below; it falls, at the
+    // animation's `step` (one every tenth of a second or so), if it `falls` and there is any above.
+    const std::vector<uint32_t>& picture(float level, int step, bool falls = true) {
         out_ = base_;
         filled_.assign(base_.size(), 0);
         const auto fill = [&](const std::vector<Grain>& grains, int count) {
@@ -129,7 +167,7 @@ public:
         const int over = grains_above(level);
         fill(above_, over);
         fill(below_, grains_below(level));
-        if (over > 0) {
+        if (over > 0 && falls) {
             int y = neck_;
             for (; y < h_ && inside_[at(cx_, y)] && !filled_[at(cx_, y)]; y++)
                 out_[at(cx_, y)] = (y - step) % 4 == 0 ? dark_ : bright_;
@@ -164,7 +202,7 @@ private:
 
     int w_ = 0, h_ = 0, cx_ = 0, neck_ = 0;
     uint32_t dark_ = 0, bright_ = 0;
-    std::vector<uint32_t> base_, out_;
+    std::vector<uint32_t> base_, out_, turned_;
     std::vector<uint8_t> inside_, filled_;
     std::vector<Grain> above_, below_;  // in the order they are filled
 };

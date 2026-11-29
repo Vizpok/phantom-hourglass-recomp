@@ -60,6 +60,7 @@ struct MenuState {
     int mouse = 2;             // where the mouse may go during play (MouseFrame): 0 free, 1 kept while it draws, 2 kept
     AchievementsSnapshot achievements{};
     Controls controls;         // what the keys and the gamepad's buttons do
+    bool tutorial_again = false;  // the tutorial is to be told again
 };
 
 enum class MenuResult { None, Changed, Quit, SaveState, LoadState, Continue, ResetAchievements };
@@ -86,7 +87,9 @@ public:
     int page = 0;  // kPageSettings ... kPageControls
     bool from_pause = false;  // the side page was reached from the pause page: closing it goes back there
     int pause_item = 0;       // the pause page's chosen line
-    Rect screen{};            // what the pause page sits on (the touch screen, where the game's own pause is; none: the window)
+    Rect screen{};            // what the pause page sits in the middle of (layout.hpp pause_place; none: the window)
+    Rect touch{};             // the touch screen, where the game's own pause is: covered by it, or darkened if it is elsewhere
+    bool veiled = false;      // the game's own pause shows
     bool quit_armed = false;  // its Quit was chosen once: once more quits
     bool quitting = false;    // the game is being quit (its resume state written): nothing more to choose
     bool load_armed = false;  // the save states page: Enter asked for the load once, once more loads

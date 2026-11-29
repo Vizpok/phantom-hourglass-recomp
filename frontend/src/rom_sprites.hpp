@@ -24,6 +24,9 @@ struct SpriteAtlas {
 struct SpriteRef {
     const char* file;  // NitroFS path of the NARC, e.g. "/English/Menu/UI_main/cltItemU.bin"
     int cell;          // its cell index
+    // Or one of an archive's textures (three files each: its blocks' palettes, the colours, the pixels; 4x4-compressed), so
+    // wide: half its size, in its own colours, with an outline.
+    int texture_width = 0;
 };
 
 // Builds the atlas from `rom` (a whole .nds image). Sprites it cannot find or read get an empty rect.

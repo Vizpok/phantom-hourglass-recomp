@@ -215,7 +215,9 @@ int Mic_ReadInput(s16* data, int maxlength, void*) {
     if (ntr::mic_sample_active()) {
         // The supplied sample is 8 kHz; the DS microphone is clocked at roughly 47.6 kHz.
         // Hold the last source value for the appropriate number of output samples and loop while held.
-        static uint32_t source_pos = 0;
+        // (it begins and ends with silence: what is blown is in between)
+        constexpr uint32_t kFrom = 6800, kTo = 360800;
+        static uint32_t source_pos = kFrom;
         static uint32_t rate_phase = 0;
         for (int i = 0; i < maxlength; i++) {
             data[i] = s16((int(ntr::mic_sample::kSamples[source_pos]) - 128) << 8);
@@ -223,7 +225,7 @@ int Mic_ReadInput(s16* data, int maxlength, void*) {
             while (rate_phase >= 47619) {
                 rate_phase -= 47619;
                 source_pos++;
-                if (source_pos >= ntr::mic_sample::kSampleCount) source_pos = 0;
+                if (source_pos >= kTo) source_pos = kFrom;
             }
         }
         return maxlength;

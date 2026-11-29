@@ -61,11 +61,11 @@ public:
     // rather than in its middle. False when it cannot be drawn.
     bool prepare_console(int model);
     // The game's own sprites (rom_sprites.hpp): the atlas uploaded once, then one drawn into `dst` in its colours (at
-    // `alpha`), or as a silhouette in `silhouette_argb` (not obtained yet).
+    // `alpha`), or as a silhouette in `silhouette_argb` (not obtained yet). Turned by `angle` (radians, clockwise) about its middle.
     void set_sprite_atlas(const SpriteAtlas& atlas);
     // One of its sprites has changed: `rgba` (0xAABBGGRR, r.w x r.h).
     void update_sprite(const SpriteRect& r, const uint32_t* rgba);
-    void sprite(const SpriteRect& src, const Rect& dst, bool silhouette, uint32_t silhouette_argb, float alpha = 1.0f);
+    void sprite(const SpriteRect& src, const Rect& dst, bool silhouette, uint32_t silhouette_argb, float alpha = 1.0f, float angle = 0);
     // The game's own font (rom_sprites.hpp): text at `scale` pixels a font pixel, its box's top left at (x, y); returns
     // the width. Latin-1, as tr() gives. Without the font, the 8x8 characters at about that size.
     void set_rom_font(const RomFont& font);
@@ -93,7 +93,7 @@ private:
         float advance = 0;
         bool empty = true;
     };
-    void quad(const Rect& r, float u0, float v0, float u1, float v1);
+    void quad(const Rect& r, float u0, float v0, float u1, float v1, float angle = 0);
     void reset_hd_atlas(float px_height);
     const HdAtlasGlyph* get_hd_glyph(uint16_t codepoint);
 

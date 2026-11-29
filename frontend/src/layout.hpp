@@ -35,6 +35,7 @@ enum class Layout { Bottom, Top, Both, Auto };
 struct Rect {
     float x = 0, y = 0, w = 0, h = 0;
     bool contains(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; }
+    bool operator==(const Rect&) const = default;
 };
 
 struct Views {
@@ -65,10 +66,30 @@ inline Views console_views(float win_w, float win_h, int model) {
 // thread to map touches the same way.
 //   Single: only `main` (the other screen shows nothing).    Stacked: both, one tall picture (cutscenes, menus).
 //   BigSmall: `main` big, the other small beside it (in the free strip of a wide window) or in its corner.
+//   Split: both alike, side by side (`main` on the right), or one over the other in a tall window: two pictures.
 struct AutoView {
-    enum Mode { Single, Stacked, BigSmall } mode = BigSmall;
+    enum Mode { Single, Stacked, BigSmall, Split } mode = BigSmall;
     int main = 1;  // the big (or only) screen's layer: 0 top, 1 bottom
 };
+
+// AutoView::Split, `gap` between them.
+inline Views split_views(float win_w, float win_h, int main, float gap) {
+    constexpr float kW = 256, kH = 192;
+    const float side = std::min((win_w - gap) / (2 * kW), win_h / kH), over = std::min(win_w / kW, (win_h - gap) / (2 * kH));
+    const float k = std::max(0.0f, std::max(side, over)), w = kW * k, h = kH * k;
+    Views v;
+    v.top_shown = v.bottom_shown = true;
+    if (side >= over) {
+        const float x = (win_w - (2 * w + gap)) / 2, y = (win_h - h) / 2;
+        const Rect left{x, y, w, h}, right{x + w + gap, y, w, h};
+        v.top = main == 0 ? right : left;
+        v.bottom = main == 0 ? left : right;
+    } else {
+        const float x = (win_w - w) / 2, y = (win_h - (2 * h + gap)) / 2;
+        v.top = {x, y, w, h}, v.bottom = {x, y + h + gap, w, h};
+    }
+    return v;
+}
 
 // `stretch`: fill the whole window instead (the DS's shape is lost; Both splits the window between the two screens).
 // Widescreen: `wide_extra` DS pixels more on each side of the screen in layer `wide_layer` (0 top, 1 bottom).
@@ -126,6 +147,11 @@ inline Views views_for(float win_w, float win_h, Layout layout, AutoView av, boo
         if (const Views v = console_views(win_w, win_h, console); v.console >= 0) return v;
     if (framed && !stretch) {
         const float m = std::max(18.0f, win_h * 0.045f);
+        if (layout == Layout::Auto && av.mode == AutoView::Split) {
+            Views v = split_views(std::max(1.0f, win_w - 2 * m), std::max(1.0f, win_h - 2 * m), av.main, m);
+            for (Rect* r : {&v.top, &v.bottom}) r->x += m, r->y += m;
+            return v;
+        }
         Views v = views_for(std::max(1.0f, win_w - 2 * m), std::max(1.0f, win_h - 2 * m), layout, av, false, wide_extra,
                             wide_layer, false);
         for (Rect* r : {&v.top, &v.bottom}) r->x += m, r->y += m;
@@ -141,6 +167,7 @@ inline Views views_for(float win_w, float win_h, Layout layout, AutoView av, boo
     const Layout single = av.main == 0 ? Layout::Top : Layout::Bottom;
     if (av.mode == AutoView::Single) return compute_views(win_w, win_h, single, stretch, wide_extra, wide_layer);
     if (av.mode == AutoView::Stacked) return compute_views(win_w, win_h, Layout::Both, stretch, wide_extra, wide_layer);
+    if (av.mode == AutoView::Split) return split_views(win_w, win_h, av.main, std::max(6.0f, win_h * 0.01f));
     constexpr float kW = 256, kH = 192;
     const int small = 1 - av.main;
     const float main_w = kW + (av.main == wide_layer ? 2.0f * float(wide_extra) : 0.0f);
@@ -160,6 +187,17 @@ inline Views views_for(float win_w, float win_h, Layout layout, AutoView av, boo
     (av.main == 0 ? v.bottom : v.top) = little;
     v.small_layer = small;
     return v;
+}
+
+// Where the pause goes, in the middle of it: the big screen, or both when they are alike (one tall picture, the console).
+inline Rect pause_place(const Views& v) {
+    if (v.small_layer >= 0) return v.small_layer == 0 ? v.bottom : v.top;
+    if (v.top_shown && v.bottom_shown) {
+        const float x0 = std::min(v.top.x, v.bottom.x), y0 = std::min(v.top.y, v.bottom.y);
+        const float x1 = std::max(v.top.x + v.top.w, v.bottom.x + v.bottom.w), y1 = std::max(v.top.y + v.top.h, v.bottom.y + v.bottom.h);
+        return {x0, y0, x1 - x0, y1 - y0};
+    }
+    return v.top_shown ? v.top : v.bottom_shown ? v.bottom : Rect{};
 }
 
 // A HUD cluster the renderer moved out to the wide picture's edge: its DS pixels before the move, and how far.

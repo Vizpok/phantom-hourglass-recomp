@@ -11,11 +11,17 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "controls.hpp"
 #include "file_write.hpp"
 #include "touch_turns.hpp"
+#include "direct_rules.hpp"
+#include "direct_touch.hpp"
+#include "cursor_hide.hpp"
+#include "start_hold.hpp"
+#include "tutorial.hpp"
 
 #define CHECK(cond)                                                              \
     do {                                                                         \
@@ -139,7 +145,7 @@ void test_defaults() {
             ph::HeldActions h;
             const ph::ActionSet held = h.update(c, k, 0, &pad, stick);
             CHECK(uint32_t(held & ph::kDsButtonSet) == old_gamepad(pad, stick));
-            const Action other = b == SDL_GAMEPAD_BUTTON_LEFT_STICK || b == SDL_GAMEPAD_BUTTON_GUIDE ? Action::Pause
+            const Action other = b == SDL_GAMEPAD_BUTTON_LEFT_STICK ? Action::Blow : b == SDL_GAMEPAD_BUTTON_GUIDE ? Action::Pause
                                  : b == SDL_GAMEPAD_BUTTON_RIGHT_STICK                              ? Action::Shout : Action::None;
             CHECK((held & ~ph::kDsButtonSet) == action_bit(other));
         }
@@ -192,7 +198,9 @@ void check_sound(const Controls& c) {
         CHECK((s[0] || !s[1]) && (s[2] || !s[3]));
     }
     CHECK(c[Action::Pause][0] == Binding::key(SDL_SCANCODE_ESCAPE));
-    CHECK(ph::surely(c[Action::Pause][kPadSlot]) || ph::surely(c[Action::Pause][kPadSlot + 1]));
+    bool sure = false;  // (a sure way into the menu with a gamepad: the pause's button, or Start, held)
+    for (const Action a : {Action::Pause, Action::Start}) sure |= ph::surely(c[a][kPadSlot]) || ph::surely(c[a][kPadSlot + 1]);
+    CHECK(sure);
 }
 
 Controls there_and_back(const Controls& c) {
@@ -236,7 +244,7 @@ void test_round_trip() {
                 if (next(40) == 0) ph::set_wasd(c, next(2) == 1);
                 if (next(40) == 0) c.mic_toggle = !c.mic_toggle;
                 if (next(40) == 0) c.ff_toggle = !c.ff_toggle;
-                if (next(40) == 0) c.dead_zone = next(3);
+                if (next(40) == 0) c.dead_zone = next(4);
                 break;
             default: ph::assign(c, a, slot, Binding::key(next(120))); break;
         }
@@ -301,22 +309,35 @@ void test_escape() {
     // A gamepad's: one it surely has, not its Guide button (the system's) nor the left stick (Link's, when it is).
     const Binding l3 = Binding::pad(SDL_GAMEPAD_BUTTON_LEFT_STICK), guide = Binding::pad(SDL_GAMEPAD_BUTTON_GUIDE);
     const Binding left = Binding::axis(SDL_GAMEPAD_AXIS_LEFTX, false), back = Binding::pad(SDL_GAMEPAD_BUTTON_BACK);
+    const Binding start = Binding::pad(SDL_GAMEPAD_BUTTON_START);
     CHECK(ph::surely(l3) && !ph::surely(guide) && !ph::surely(left) && !ph::surely(esc) && !ph::surely({}));
     CHECK(ph::surely(Binding::axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, true)));
-    ph::Assigned r = ph::assign(c, Action::Shout, 2, l3);
-    CHECK(r.refused == Refused::LastPause && r.from == Action::Pause && c == Controls());
-    CHECK(ph::clear(c, Action::Pause, kPadSlot) == Refused::LastPause && c == Controls());
-    CHECK(ph::assign(c, Action::Pause, kPadSlot, left).refused == Refused::LastPause && c == Controls());
-    CHECK(ph::assign(c, Action::Pause, kPadSlot, guide).refused == Refused::No && c[Action::Pause][kPadSlot] == guide);  // (their places)
-    CHECK(c[Action::Pause][kPadSlot + 1] == l3);
-    CHECK(ph::clear(c, Action::Pause, kPadSlot + 1) == Refused::LastPause && c[Action::Pause][kPadSlot + 1] == l3);
-    CHECK(ph::assign(c, Action::B, 2, guide).refused == Refused::No && c[Action::Pause][kPadSlot] == l3 && !c[Action::Pause][kPadSlot + 1]);
-    CHECK(ph::assign(c, Action::Pause, kPadSlot, back).from == Action::Select);  // (changed for another as sure)
-    CHECK(c[Action::Pause][kPadSlot] == back && ph::clear(c, Action::Pause, kPadSlot) == Refused::LastPause);
-    CHECK(ph::assign(c, Action::Pause, kPadSlot + 1, l3).refused == Refused::No);  // (beside it, it may go)
-    CHECK(ph::assign(c, Action::Select, kPadSlot, back).refused == Refused::No && c[Action::Pause][kPadSlot] == l3);
+    CHECK(c[Action::Blow][kPadSlot] == l3 && c[Action::Shout][kPadSlot] == Binding::pad(SDL_GAMEPAD_BUTTON_RIGHT_STICK));
+    // Start, held, is one: the pause's own may go, and then Start's may not, by whatever.
+    CHECK(ph::clear(c, Action::Pause, kPadSlot) == Refused::No && !c[Action::Pause][kPadSlot]);
     check_sound(c);
-    for (const char* file : {"pause.pad=guide\n", "pause.pad=left_x-\n", "pause.pad=guide, left_y+\n", "pause.pad=\na.pad=left_stick\n"}) {
+    CHECK(there_and_back(c) == c);
+    const Controls by_start = c;
+    CHECK(ph::clear(c, Action::Start, kPadSlot) == Refused::LastPause && c == by_start);
+    ph::Assigned r = ph::assign(c, Action::Shout, 2, start);
+    CHECK(r.refused == Refused::LastPause && r.from == Action::Start && c == by_start);
+    CHECK(ph::assign(c, Action::Start, kPadSlot, guide).refused == Refused::LastPause && c == by_start);
+    CHECK(ph::assign(c, Action::Start, kPadSlot, left).refused == Refused::LastPause && c == by_start);
+    CHECK(ph::assign(c, Action::Start, kPadSlot, back).refused == Refused::No);  // (another as sure)
+    CHECK(ph::assign(c, Action::Start, kPadSlot, start).refused == Refused::No);
+    // With one of its own the pause is the one to keep it, when Start has none.
+    CHECK(ph::assign(c, Action::Pause, kPadSlot, l3).from == Action::Blow && ph::clear(c, Action::Start, kPadSlot) == Refused::No);
+    check_sound(c);
+    r = ph::assign(c, Action::Shout, 2, l3);
+    CHECK(r.refused == Refused::LastPause && r.from == Action::Pause && c[Action::Pause][kPadSlot] == l3);
+    CHECK(ph::clear(c, Action::Pause, kPadSlot) == Refused::LastPause);
+    CHECK(ph::assign(c, Action::Pause, kPadSlot, left).refused == Refused::LastPause);
+    CHECK(ph::assign(c, Action::Pause, kPadSlot + 1, guide).refused == Refused::No);
+    CHECK(ph::clear(c, Action::Pause, kPadSlot) == Refused::LastPause);  // (Guide alone is not enough)
+    CHECK(ph::assign(c, Action::Pause, kPadSlot, back).refused == Refused::No);  // (changed for another as sure)
+    CHECK(ph::clear(c, Action::Pause, kPadSlot + 1) == Refused::No && ph::clear(c, Action::Pause, kPadSlot) == Refused::LastPause);
+    check_sound(c);
+    for (const char* file : {"pause.pad=guide\nstart.pad=\n", "start.pad=left_x-\n", "pause.pad=\nstart.pad=guide\n", "start.pad=\npause.pad=\nblow.pad=left_stick\n"}) {
         std::istringstream unsure(file);
         const Controls d = ph::read_controls(unsure);
         check_sound(d);
@@ -393,6 +414,9 @@ void test_letters() {
     // Not when one of the four is the only way into the menu.
     Controls e;
     CHECK(ph::assign(e, Action::Pause, ph::kPadSlot, Binding::pad(SDL_GAMEPAD_BUTTON_NORTH)).refused == ph::Refused::No);
+    Controls held = e;
+    CHECK(ph::set_letters(held, true) && !held[Action::Pause][ph::kPadSlot]);  // (Start, held, is another)
+    CHECK(ph::clear(e, Action::Start, ph::kPadSlot) == ph::Refused::No);
     const Controls before = e;
     CHECK(!ph::set_letters(e, true) && e == before && !ph::set_letters(e, false) && e == before);
 }
@@ -627,8 +651,8 @@ void test_axis_ask() {
 }
 
 void test_closing() {
-    // By default the DS's buttons but the D-pad, as it always was.
-    CHECK((ph::closing(Controls()) & ~action_bit(Action::Pause) & ~action_bit(Action::Settings)) ==
+    // By default the DS's buttons but the D-pad, as it always was (and what L3 does, which goes back in the menu).
+    CHECK((ph::closing(Controls()) & ~action_bit(Action::Pause) & ~action_bit(Action::Settings) & ~action_bit(Action::Blow)) ==
           (ph::kDsButtonSet & ~(action_bit(Action::Up) | action_bit(Action::Down) | action_bit(Action::Left) | action_bit(Action::Right))));
     for (const Binding& b : {Binding::key(SDL_SCANCODE_RETURN), Binding::key(SDL_SCANCODE_SPACE), Binding::key(SDL_SCANCODE_F1),
                              Binding::key(SDL_SCANCODE_L)}) {
@@ -770,7 +794,7 @@ void test_link_direction() {
 }
 
 void test_dead_zone() {
-    for (int zone = 0; zone < 3; zone++) {
+    for (int zone = 0; zone < 4; zone++) {
         Controls c;
         c.dead_zone = zone;
         for (int v = 0; v <= 32767; v += 64) {
@@ -784,6 +808,814 @@ void test_dead_zone() {
 }
 
 }  // namespace
+
+// The new way of playing has its own keys; what is said of one says nothing of the other.
+void test_direct_keys() {
+    Controls c;
+    CHECK(!c.direct && !c[Action::Slash][0] && !c[Action::Item][2]);
+    ph::set_direct(c, true);
+    CHECK(c.direct && c[Action::Slash][0] == Binding::key(SDL_SCANCODE_J) && c[Action::LinkUp][0] == Binding::key(SDL_SCANCODE_W));
+    ph::set_direct(c, true);  // (it is that)
+    CHECK(c[Action::Slash][0] == Binding::key(SDL_SCANCODE_J));
+    // Nothing is two actions', and the pause has its own, in either.
+    for (const bool direct : {false, true}) {
+        ph::set_direct(c, direct);
+        for (int a = 0; a < ph::kActionCount; a++)
+            for (const Binding& b : c.at[size_t(a)])
+                if (b) CHECK(ph::action_of(c, b) == Action(a));
+        CHECK(c[Action::Pause][0] == Binding::key(SDL_SCANCODE_ESCAPE) && c[Action::Pause][ph::kPadSlot]);
+    }
+    // Everything Link does has a key and a gamepad's button.
+    for (int a = ph::kFirstMove; a <= int(Action::PrevItem); a++)  // (the jump is Thrust's, with an enemy near)
+        CHECK(Action(a) == Action::Target || (c.at[size_t(a)][0] && c.at[size_t(a)][ph::kPadSlot]));
+    CHECK(c[Action::Swap][ph::kPadSlot] == Binding::pad(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER));
+    CHECK(c[Action::Lock][ph::kPadSlot] == Binding::axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, true));
+    for (const Action a : {Action::Start, Action::Left, Action::Right, Action::Down}) CHECK(c[a][0] && c[a][ph::kPadSlot]);
+    for (const Action a : {Action::LinkUp, Action::LinkDown, Action::LinkLeft, Action::LinkRight}) CHECK(c[a][0]);
+    // Written and read.
+    ph::assign(c, Action::Spin, 0, Binding::key(SDL_SCANCODE_V));
+    ph::assign(c, Action::Roll, 3, Binding::axis(SDL_GAMEPAD_AXIS_RIGHTY, true));
+    ph::clear(c, Action::Slash, 2);
+    ph::set_direct(c, false);
+    ph::assign(c, Action::A, 0, Binding::key(SDL_SCANCODE_J));
+    for (const bool direct : {false, true}) {
+        ph::set_direct(c, direct);
+        std::stringstream text;
+        ph::write_controls(text, c);
+        CHECK((text.str().find("movement=new") != std::string::npos) == direct);
+        CHECK(text.str().find("new.spin.keys=v") != std::string::npos && text.str().find("new.slash.pad=\n") != std::string::npos);
+        CHECK(text.str().find("\na.keys=j") != std::string::npos && text.str().find("new.a.keys") == std::string::npos);
+        CHECK(ph::read_controls(text) == c);
+    }
+    for (int speed = 0; speed < ph::kAimSpeeds; speed++) {
+        Controls with = c;
+        with.aim_speed = speed;
+        std::stringstream text;
+        ph::write_controls(text, with);
+        CHECK((text.str().find("aim_speed=") != std::string::npos) == (speed != ph::kAimNormal));
+        CHECK(ph::read_controls(text) == with);
+    }
+    CHECK(Controls().aim_speed == ph::kAimNormal);
+    // The defaults again: of the way chosen.
+    ph::set_direct(c, true);
+    Controls back = ph::restored(c);
+    CHECK(back.direct && back[Action::Spin][0] == Binding::key(SDL_SCANCODE_L));
+    ph::set_direct(back, false);
+    CHECK(back[Action::A][0] == Binding::key(SDL_SCANCODE_J));
+    // A broken file: nothing of it.
+    std::stringstream bad("aim_speed=zzz\nmovement=other\nnew.\nnew.new.a.keys=x\nnew.dead_zone=large\nnew.zz.keys=a\nnew.roll.keys=qwerty\n");
+    CHECK(ph::read_controls(bad) == Controls());
+    // With no sure way into the menu by a gamepad: it gets one, in both.
+    std::stringstream none("new.pause.pad=\nnew.start.pad=\npause.pad=\nstart.pad=\n");
+    Controls given = ph::read_controls(none), wanted;
+    for (int way = 0; way < 2; way++) {
+        wanted[Action::Start][ph::kPadSlot] = wanted[Action::Blow][ph::kPadSlot] = {};
+        wanted[Action::Pause][ph::kPadSlot] = Binding::pad(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+        wanted[Action::Pause][ph::kPadSlot + 1] = Binding::pad(SDL_GAMEPAD_BUTTON_GUIDE);
+        std::swap(wanted.at, wanted.other);
+    }
+    CHECK(given == wanted);
+    CHECK(ph::kMoveSet == (ph::action_bit(Action::Slash) | ph::action_bit(Action::Thrust) | ph::action_bit(Action::Spin) |
+                           ph::action_bit(Action::Target) | ph::action_bit(Action::Roll) | ph::action_bit(Action::Act)));
+    CHECK(ph::kMoveActions == ph::direct::kMoves);
+}
+
+void test_direct_rules() {
+    using namespace ph::direct;
+    // The game's angles: 0 down, a quarter right, half up.
+    CHECK(angle_of(0, 1) == 0 && angle_of(1, 0) == 0x4000 && angle_of(0, -1) == 0x8000 && angle_of(-1, 0) == 0xC000);
+    CHECK(angle_of(0.5f, 0.5f) == 0x2000 && angle_of(-0.3f, -0.3f) == 0xA000);
+    CHECK(apart(0xF000, 0x1000) == 0x2000 && apart(0x1000, 0xF000) == 0x2000 && apart(0, 0x8000) == 0x8000);
+    // None in the dead zone, more the farther, all before the edge; a diagonal of keys is a run.
+    CHECK(speed_of(0, 0, 0.22f) == 0 && speed_of(0.2f, 0, 0.22f) == 0 && speed_of(0.23f, 0, 0.22f) > 0);
+    uint32_t was = 0;
+    for (float x = 0.22f; x <= 1.0f; x += 0.02f) {
+        const uint32_t v = speed_of(x, 0, 0.22f);
+        CHECK(v >= was && v <= 0x1000);
+        was = v;
+    }
+    CHECK(speed_of(0.92f, 0, 0.22f) == 0x1000 && speed_of(0.70710678f, 0.70710678f, 0.36f) == 0x1000 && speed_of(1, 1, 0.12f) == 0x1000);
+    // What is pressed waits for the game a little, and is taken once.
+    Pending p;
+    p.press(move_bit(Move::Slash) | move_bit(Move::Roll));
+    CHECK(p.has(Move::Slash) && p.has(Move::Roll) && !p.has(Move::Act));
+    for (int i = 0; i < Pending::kKept - 1; i++) p.frame();
+    CHECK(p.take(Move::Slash) && !p.take(Move::Slash) && p.has(Move::Roll));
+    p.frame();
+    CHECK(!p.has(Move::Roll));
+    p.press(move_bit(Move::Spin)), p.clear();
+    CHECK(!p.has(Move::Spin));
+    // Act: what is before him, the nearest; not behind, nor on another floor, nor far.
+    CHECK(act_score(1, 0, 0) >= 0 && act_score(0.6f, 0, 0) < act_score(1.2f, 0, 0) && act_score(1, 0, 0) < act_score(1, 0.5f, 0));
+    CHECK(act_score(-1, 0, 0) < 0 && act_score(0, 1, 0) < 0 && act_score(1, 0, 2) < 0 && act_score(2.5f, 0, 0) < 0);
+    CHECK(act_score(0.46f, 0.77f, 0) >= 0);  // (along a wall, the pot a little to his side)
+    CHECK(act_score(1.9f, 0, 0) >= 0 && act_score(1.7f, 1, 0) < 0);  // (over a counter, and only straight)
+    // The lock-on: any way round, ahead before; not too far.
+    CHECK(lock_score(3, 0, 0) >= 0 && lock_score(-3, 0, 0) > lock_score(3, 0, 0) && lock_score(0, 3, 0) > lock_score(3, 0, 0));
+    CHECK(lock_score(2, 0, 0) < lock_score(3, 0, 0) && lock_score(9, 0, 0) < 0 && lock_score(3, 0, 3) < 0 && lock_score(0, 0, 0) >= 0);
+    CHECK(kLockLost > kLockFar);
+    // Thrust is a jump at one a little away; locked on, farther.
+    CHECK(!jumps_at(0.8f, false) && jumps_at(2, false) && !jumps_at(5, false) && jumps_at(5, true) && !jumps_at(7, true) && !jumps_at(1, true));
+    // The items, round and round, those he has.
+    const uint32_t has = 1u << 2 | 1u << 4 | 1u << 8 | 1u << 0 | 1u << 1 | 1u << 9;  // (the sword, the shield, a potion: not they)
+    CHECK(next_item(has, 2, 1) == 4 && next_item(has, 4, 1) == 8 && next_item(has, 8, 1) == 2);
+    CHECK(next_item(has, 2, -1) == 8 && next_item(has, 8, -1) == 4 && next_item(has, 4, -1) == 2);
+    CHECK(next_item(has, -1, 1) == 2 && next_item(has, -1, -1) == 8 && next_item(has, 9, 1) == 2 && next_item(has, 5, 1) == 8);
+    CHECK(next_item(1u << 4, 4, 1) == 4 && next_item(0, -1, 1) == -1 && next_item(3, -1, -1) == -1);
+    // Target: one ahead before one nearer behind; not up a ledge.
+    CHECK(target_score(5, 0, 0) >= 0 && target_score(6, 0, 0) < 0 && target_score(2, 0, 1.2f) < 0 && target_score(-3, 0, 0) < 0);
+    CHECK(target_score(1.5f, 0, 0) < target_score(-1.2f, 0, 0));
+}
+
+void test_item_aim() {
+    using ph::ItemAim;
+    const auto run = [](ItemAim& a, ItemAim::In in, int frames) {
+        ItemAim::Out out;
+        for (int i = 0; i < frames; i++) out = a.frame(in);
+        return out;
+    };
+    const auto down = [&](ItemAim& a, ItemAim::In in) {  // the button, and the item out, and the stylus down
+        in.held = in.out = true;
+        return run(a, in, ItemAim::kArm + 1);
+    };
+    ItemAim::In in;
+    in.ready = true, in.item = 2, in.x = 120, in.y = 100, in.angle = 0x4000;
+    ItemAim a;
+    CHECK(!run(a, in, 5).button);
+    // Held: the game's button first, then the stylus beside him, and there it stays; he does not walk meanwhile.
+    in.held = true;
+    ItemAim::Out o = a.frame(in);
+    CHECK(o.button && o.aiming && !o.touch.down);
+    o = run(a, in, 12);
+    CHECK(o.button && !o.touch.down);  // (not before he has it out)
+    in.out = true;
+    o = run(a, in, ItemAim::kArm + 1);
+    CHECK(o.touch.down && o.touch.x == 136 && o.touch.y == 100);
+    o = run(a, in, 100);
+    CHECK(o.touch.x == 136 && o.touch.y == 100);
+    // Let go of there: straight ahead by itself; then it is lifted, the game's button still held, till it is put away.
+    in.held = false;
+    int last = 136;
+    for (int i = 0; i < ItemAim::kSlide; i++) {
+        o = a.frame(in);
+        CHECK(o.touch.down && o.touch.x >= last && o.touch.x - last < 12 && o.touch.y == 100);
+        last = o.touch.x;
+    }
+    CHECK(last == 120 + 92);
+    o = run(a, in, 3);
+    CHECK(o.button && !o.touch.down);
+    o = run(a, in, 30);
+    CHECK(o.button && !o.touch.down);  // (he is throwing it)
+    in.out = false;
+    CHECK(!a.frame(in).button && !a.busy());
+
+    // Put away while the button is held (a shovel digs at once): the stylus is lifted, or he would walk to it.
+    down(a, in);
+    in.held = in.out = true;
+    CHECK(run(a, in, 20).touch.down);
+    in.out = false;
+    CHECK(run(a, in, ItemAim::kAway).touch.down);  // (a moment without it is nothing)
+    in.out = true;
+    CHECK(run(a, in, 10).touch.down);
+    in.out = false;
+    o = run(a, in, ItemAim::kAway + 1);
+    CHECK(!o.touch.down);
+    o = run(a, in, 60);
+    CHECK(!o.button && !o.touch.down && !a.busy());
+    in.held = false, run(a, in, 3);
+
+    // The stick moves the mark as a hand would: from where it is, never farther in a frame than its speed.
+    for (int level = 0; level < ph::kAimSpeeds; level++) {
+        in.speed = level, in.dx = in.dy = 0, in.x = 20, in.y = 90;
+        o = down(a, in);
+        in.held = in.out = true, in.dx = 1;
+        const float most = ph::aim_speed(level).mark / 60.0f;
+        const int from = o.touch.x;
+        last = from;
+        for (int i = 0; i < 60; i++) {
+            o = a.frame(in);
+            CHECK(o.touch.down && o.touch.x >= last && float(o.touch.x - last) <= most + 1.0f && o.touch.y == 90);
+            last = o.touch.x;
+        }
+        CHECK(std::abs(float(last - from) - ph::aim_speed(level).mark) < ph::aim_speed(level).mark * 0.12f);  // (a second's)
+        // At rest it stays; let go of, it is lifted there, not slid.
+        in.dx = 0;
+        o = run(a, in, 50);
+        CHECK(o.touch.x == last);
+        in.held = false;
+        CHECK(!a.frame(in).touch.down);
+        in.out = false, run(a, in, ItemAim::kAfterLeast + 2);
+        CHECK(!a.busy());
+    }
+    CHECK(ph::aim_speed(0).mark < 35 && ph::aim_speed(-3).mark == ph::aim_speed(0).mark && ph::aim_speed(9).mark == ph::aim_speed(4).mark);
+    // The stick a little is slower, and in its dead zone is nothing; a tap of a key moves it a little.
+    const auto moved = [&](float dx, int frames) {
+        in.speed = ph::kAimNormal, in.dx = in.dy = 0, in.x = 60, in.y = 90;
+        down(a, in);
+        in.held = in.out = true;
+        const int from = a.frame(in).touch.x;
+        in.dx = dx;
+        const int to = run(a, in, frames).touch.x;
+        a.drop(), in.dx = 0, in.held = in.out = false, a.frame(in);
+        return to - from;
+    };
+    CHECK(moved(0.2f, 60) == 0 && moved(0.5f, 60) > 5 && moved(0.5f, 60) < moved(0.75f, 60) && moved(0.75f, 60) < moved(1, 60));
+    CHECK(moved(1, 4) >= 1 && moved(1, 4) <= 3);
+
+    // Draws a turn: to a side and then up.
+    in.x = 100, in.y = 120;
+    down(a, in);
+    in.held = in.out = true, in.dx = 1;
+    o = run(a, in, 30);
+    const int corner = o.touch.x;
+    in.dx = 0, in.dy = -1;
+    o = run(a, in, 30);
+    CHECK(o.touch.x == corner && o.touch.y < 120 - 20 && o.touch.y > 120 - 50);
+    // Never off the screen.
+    in.dx = -1, in.dy = 1;
+    o = run(a, in, 600);
+    CHECK(o.touch.x == 3 && o.touch.y == 188);
+    in.dx = in.dy = 0, in.held = false;
+    CHECK(!a.frame(in).touch.down);
+    in.out = false, run(a, in, 10);
+
+    // A bow is turned: the stylus goes out by itself, and round Link no faster than that.
+    in.item = 5, in.x = 120, in.y = 100, in.angle = 0x4000, in.speed = ph::kAimNormal;
+    down(a, in);
+    in.held = in.out = true;
+    o = run(a, in, ItemAim::kSlide);
+    CHECK(o.touch.x == 120 + 72 && o.touch.y == 100);
+    in.dy = -1;  // up: a quarter, the short way
+    o = run(a, in, 20);
+    CHECK(o.touch.x < 120 + 72 && o.touch.x > 120 + 40 && o.touch.y < 100 && o.touch.y > 100 - 72);
+    o = run(a, in, 60);
+    CHECK(o.touch.x == 120 && o.touch.y == 28);
+    in.dy = 0;
+    CHECK(a.frame(in).touch.y == 28);
+    in.held = false;
+    CHECK(!a.frame(in).touch.down);
+    in.out = false, run(a, in, 10);
+
+    // Locked on: to it, not moved; the stick has it all the same. A bow looks at it, till it is turned.
+    in.item = 2, in.x = 100, in.y = 100, in.angle = 0, in.lock = true, in.tx = 160, in.ty = 60;
+    down(a, in);
+    in.held = in.out = true;
+    o = run(a, in, 30);
+    CHECK(o.touch.down && o.touch.x > 108 && o.touch.x < 120 && o.touch.y < 96 && o.touch.y > 84);  // (beside him, that way)
+    in.held = false;
+    o = run(a, in, ItemAim::kSlide);
+    CHECK(o.touch.down && std::abs(o.touch.x - 160) <= 1 && std::abs(o.touch.y - 60) <= 1);
+    in.out = false, run(a, in, 12);
+    down(a, in);
+    in.held = in.out = true, in.dy = 1;
+    o = run(a, in, 60);
+    CHECK(o.touch.y > 120 && o.touch.x < 125);
+    in.dy = 0, in.held = false, a.frame(in), in.out = false, run(a, in, 12);
+    in.item = 5;
+    down(a, in);
+    in.held = in.out = true;
+    o = run(a, in, 20);
+    CHECK(std::abs(std::atan2(float(o.touch.x - 100), float(o.touch.y - 100)) - std::atan2(60.0f, -40.0f)) < 0.03f);
+    in.tx = 40, in.ty = 100;  // (and goes on looking at it)
+    o = a.frame(in);
+    CHECK(o.touch.x < 40 && std::abs(o.touch.y - 100) <= 1);
+    in.dy = 1;
+    o = run(a, in, 90);
+    CHECK(std::abs(o.touch.x - 100) <= 1 && o.touch.y > 160);
+    in.dy = 0, in.held = false, a.frame(in), in.out = false, run(a, in, 12);
+    in.lock = false, in.x = 120, in.angle = 0x4000;
+
+    // A tap is as long as the game needs.
+    in.item = 2, in.out = true, in.held = true, a.frame(in), in.held = false;
+    int frames = 0;
+    for (int i = 0; i < 120; i++) frames += a.frame(in).touch.down;
+    CHECK(frames >= ItemAim::kSlide && frames < ItemAim::kSlide + 6 && !a.busy());
+    // Held on: once. No item, or Link busy: nothing.
+    in.held = true, run(a, in, 80), in.held = false, run(a, in, ItemAim::kAfter + ItemAim::kSlide + 4);
+    CHECK(!a.busy());
+    in.item = -1, in.held = true;
+    CHECK(!a.frame(in).button);
+    // Never out (the game will not): not for ever.
+    in.held = false, a.frame(in), in.item = 8, in.out = false, in.held = true;
+    CHECK(a.frame(in).button && !run(a, in, ItemAim::kArmMost + 1).button && !a.busy());
+    in.held = false, a.frame(in), in.item = 2, in.ready = false, in.held = true;
+    CHECK(!a.frame(in).button);
+    in.ready = true;  // (pressed before: not now)
+    CHECK(!a.frame(in).button);
+    // A potion: no stylus.
+    in.held = false, a.frame(in), in.item = 9, in.out = true, in.held = true;
+    for (int i = 0; i < 40; i++) {
+        o = a.frame(in);
+        CHECK(o.button && !o.touch.down);
+    }
+    in.held = false, run(a, in, ItemAim::kAfter + 2);
+    CHECK(!a.busy());
+    // The mouse says where, till the stick does: from there.
+    in.item = 7, in.mouse = true, in.mx = 30, in.my = 60, in.held = true;
+    o = run(a, in, ItemAim::kArm + 2);
+    CHECK(o.touch.down && o.touch.x == 30 && o.touch.y == 60);
+    in.mx = 34;
+    CHECK(a.frame(in).touch.x == 34);
+    in.dx = 1;
+    o = run(a, in, 20);
+    CHECK(o.touch.x > 38 && o.touch.x < 60 && o.touch.y == 60);
+    in.dx = 0, in.mx = 200, in.held = false;
+    o = a.frame(in);
+    CHECK(!o.touch.down);
+    a.drop();
+    CHECK(!a.busy());
+}
+
+// A bomb: in his hands, the button let go.
+void test_bomb() {
+    using ph::ItemAim;
+    ItemAim a;
+    ItemAim::In in;
+    in.item = 4, in.ready = true, in.x = 128, in.y = 96, in.angle = 0x4000;  // (he faces right)
+    const auto run = [&](int frames) {
+        ItemAim::Out o;
+        for (int i = 0; i < frames; i++) {
+            o = a.frame(in);
+            CHECK(o.button && !o.touch.down);
+        }
+        return o;
+    };
+    const auto take_out = [&] {
+        a = {};
+        in.held = in.out = false, in.dx = in.dy = 0, in.act = in.point = in.mouse = false;
+        a.frame(in);
+        in.held = true, run(2), in.out = true;
+        run(ItemAim::kArm + 1);
+    };
+    // The button let go, it stays, and he walks; for as long as he likes.
+    take_out();
+    in.held = false, in.dx = 1;  // (pushed all along: he walks)
+    ItemAim::Out o = run(1);
+    CHECK(o.kept && !o.aiming && !o.mark);
+    o = run(600);
+    CHECK(o.kept && !o.aiming && !o.mark && !o.took);
+    // Held a moment with the stick pushed (he was walking): not thrown either.
+    take_out();
+    in.dx = 1, run(4), in.held = false;
+    o = run(200);
+    CHECK(o.kept && !o.aiming);
+    // Act, with nothing pointed at, is the game's (straight ahead), and so is the end of it.
+    in.act = true;
+    CHECK(!run(1).took);
+    in.act = false, in.out = false;
+    for (int i = 0; i < ItemAim::kAway + 2; i++) o = a.frame(in);
+    CHECK(!a.busy() && !o.button);
+    // Held, the stick moves the mark, and nothing touches; let go, a short tap there: thrown.
+    take_out();
+    o = run(ItemAim::kHold);
+    CHECK(o.mark && o.aiming && o.mx > 128 && o.my == 96);
+    const float from = o.mx;
+    in.dx = 0, in.dy = 1;
+    o = run(30);
+    CHECK(o.mark && o.aiming && o.mx == from && o.my > 100);
+    in.held = false, in.dy = 0;
+    int down = 0;
+    for (int i = 0; i < 20; i++) {
+        o = a.frame(in);
+        CHECK(o.button && o.kept && !o.mark);
+        CHECK(!o.touch.down || (std::abs(float(o.touch.x) - from) < 1 && o.touch.y > 100));
+        down += o.touch.down;
+    }
+    CHECK(down == ItemAim::kTap);
+    in.out = false;  // (thrown)
+    CHECK(!a.frame(in).button);
+    a.frame(in);
+    CHECK(!a.busy());
+    // Not thrown there (a wall): it is still in his hands, and once more.
+    take_out();
+    in.dx = 1, run(ItemAim::kHold + 20), in.held = false, in.dx = 0;
+    for (int i = 0; i < ItemAim::kTap + ItemAim::kThrow + 2; i++) o = a.frame(in);
+    CHECK(o.kept && !o.mark && !o.touch.down && a.busy());
+    run(60);
+    // Held without moving it: not thrown.
+    in.held = true, run(ItemAim::kHold + 10), in.held = false;
+    CHECK(run(60).kept);
+    // Act throws it at the mark, the button still held; let go, then, nothing more.
+    in.held = true, in.dx = -1, run(ItemAim::kHold + 20), in.act = true;
+    o = a.frame(in);
+    CHECK(o.took && o.touch.down);
+    in.act = false, in.dx = 0;
+    down = 1;
+    for (int i = 0; i < 20; i++) down += a.frame(in).touch.down;
+    CHECK(down == ItemAim::kTap);
+    for (int i = 0; i < 40; i++) a.frame(in);
+    in.held = false;
+    CHECK(run(60).kept);
+    // And at the pointer.
+    in.act = in.point = true, in.px = 40, in.py = 150;
+    o = a.frame(in);
+    CHECK(o.took && o.touch.down && o.touch.x == 40 && o.touch.y == 150);
+    in.act = in.point = false;
+    for (int i = 0; i < 60; i++) a.frame(in);
+    // The mouse, held: there.
+    in.mouse = true, in.mx = 60, in.my = 50, in.held = true;
+    o = run(ItemAim::kHold + 1);
+    CHECK(o.mark && o.mx == 60 && o.my == 50);
+    in.held = false;
+    o = a.frame(in);
+    CHECK(o.touch.down && o.touch.x == 60 && o.touch.y == 50);
+    for (int i = 0; i < 60; i++) a.frame(in);
+    in.mouse = false;
+    // Pressed again: put away (the game's button let go at once).
+    in.held = true, run(5), in.held = false;
+    for (int i = 0; i < 2; i++) o = a.frame(in);
+    CHECK(!o.button && !a.busy());
+    // Hurt: gone by itself, with the button held too; and not again till it is pressed anew.
+    take_out();
+    in.out = false;
+    for (int i = 0; i < ItemAim::kAway + 3; i++) o = a.frame(in);
+    CHECK(!o.button && !a.busy());
+    for (int i = 0; i < 60; i++) CHECK(!a.frame(in).button);
+}
+
+void test_cursor() {
+    using ph::CursorHide;
+    CursorHide c;
+    uint64_t t = 10000;
+    CHECK(!c.frame(false, 100, 100, t) && !c.frame(false, 100, 100, t += 5000));  // (at rest, with no gamepad: there)
+    CHECK(c.frame(true, 100, 100, t += 16) && c.frame(false, 100, 100, t += 60000));
+    CHECK(c.frame(false, 103, 102, t += 16) && c.frame(false, 100, 100, t += 16));  // (shaken)
+    CHECK(!c.frame(true, 110, 100, t += 16));  // (moved: there, though a stick is pushed)
+    CHECK(!c.frame(true, 110, 100, t += 1000));
+    CHECK(!c.frame(true, 111, 100, t += 400) && !c.frame(true, 111, 100, t += 1400));  // (moved still)
+    CHECK(c.frame(true, 111, 100, t += 200));
+}
+
+void test_tutorial() {
+    using T = ph::Tutorial;
+    constexpr float dt = 1.0f / 60.0f;
+    T::Seen s;
+    s.playing = s.direct = s.sword = s.item = s.items = true;
+    const auto until = [&](T& t, T::Seen seen, auto is, float seconds) {  // (frames till `is`; the last shown)
+        T::Show show;
+        for (int i = 0; i < int(seconds / dt); i++) {
+            show = t.frame(seen, dt);
+            if (is(show)) return show;
+        }
+        show.step = T::Count, show.there = -1;
+        return show;
+    };
+    const auto any = [](const T::Show& w) { return w.step != T::Count; };
+    const auto none = [](const T::Show& w) { return w.step == T::Count; };
+    // Told one at a time, each till it is done, in their order; what is not of use now waits its turn.
+    T t;
+    t.start(0, 0);
+    CHECK(until(t, s, any, T::kFirst - 0.2f).there < 0);  // (a moment first)
+    std::vector<T::Step> told;
+    for (int i = 0; i < 12; i++) {
+        T::Show w = until(t, s, any, 4);
+        if (w.there < 0) break;
+        told.push_back(w.step);
+        CHECK(!w.pad && !w.done);
+        w = until(t, s, [](const T::Show& x) { return x.there >= 1; }, 1);  // (it comes)
+        CHECK(w.there == 1);
+        T::Seen does = s;
+        does.did = T::bit(w.step);
+        t.frame(does, dt), does.did = 0;  // (once is enough, soon as it may be)
+        w = until(t, does, [](const T::Show& x) { return x.done; }, 2);
+        CHECK(w.done && w.seconds >= T::kLeast - 0.02f && w.seconds < T::kLeast + 0.1f);  // (not before it can be read)
+        CHECK(until(t, s, none, 2).there >= 0);                                           // (and it goes)
+        CHECK(t.told(false) & T::bit(w.step));
+    }
+    CHECK((told == std::vector<T::Step>{T::Move, T::Slash, T::Thrust, T::Spin, T::Item, T::Turn, T::HoldStart}));
+    CHECK(until(t, s, any, 30).there < 0);  // (all of them)
+    T::Seen near = s;
+    near.near_enemy = true;
+    CHECK(until(t, near, any, 4).step == T::Lock);
+    near.near_enemy = false, near.near_thing = true;
+    CHECK(until(t, near, none, T::kRead + 2).there >= 0);  // (not done: gone once it could be read; told all the same)
+    CHECK(until(t, near, any, 4).step == T::Act);
+    CHECK(until(t, s, none, T::kRead + 2).there >= 0 && until(t, near, any, 30).there < 0);
+    // Not again: what was told is kept. A gamepad has its own.
+    T kept;
+    kept.start(t.told(false), 0);
+    CHECK(until(kept, near, any, 30).there < 0);
+    T::Seen pad = s;
+    pad.pad = true;
+    T::Show w = until(kept, pad, any, 5);
+    CHECK(w.step == T::Move && w.pad && kept.told(true) == 0);
+    // The other device: that line goes at once, and is not told yet; back, it is the same one.
+    CHECK(until(kept, s, none, 0.1f).there >= 0 && kept.told(true) == 0);
+    CHECK(until(kept, s, any, 5).there < 0);
+    CHECK(until(kept, pad, any, 5).step == T::Move);
+    // While it is not the player's it goes, and its time does not pass.
+    T::Seen talk = pad;
+    talk.playing = false;
+    w = until(kept, talk, [](const T::Show& x) { return x.there <= 0; }, 1);
+    CHECK(w.step == T::Move);
+    CHECK(until(kept, talk, none, 60).there < 0 && kept.told(true) == 0);
+    CHECK(until(kept, pad, [](const T::Show& x) { return x.there >= 1; }, 1).step == T::Move);
+    // What it says, done meanwhile under a menu, is done as soon as it is back.
+    pad.did = T::bit(T::Move);
+    CHECK(until(kept, pad, [](const T::Show& x) { return x.done; }, 2).done);
+    pad.did = 0;
+    // The game's own way: its own lines.
+    for (const bool with_pad : {false, true}) {
+        T own;
+        own.start(0, 0);
+        T::Seen o = s;
+        o.direct = false, o.pad = with_pad;
+        std::vector<T::Step> lines;
+        for (int i = 0; i < 6; i++) {
+            const T::Show x = until(own, o, any, 5);
+            if (x.there < 0) break;
+            lines.push_back(x.step);
+            until(own, o, none, T::kRead + 2);
+        }
+        CHECK(lines == (with_pad ? std::vector<T::Step>{T::NewWay, T::HoldStart} : std::vector<T::Step>{T::Touch, T::Screens, T::HoldStart}));
+    }
+    // The other way chosen while one shows: it goes.
+    T way;
+    way.start(0, 0);
+    until(way, s, any, 5);
+    T::Seen o = s;
+    o.direct = false;
+    CHECK(until(way, o, none, 0.1f).there >= 0 && way.told(false) == 0);
+    // No sword, no item: nothing of them; a key that is nobody's: not told of.
+    T bare;
+    bare.start(0, 0);
+    T::Seen few;
+    few.playing = few.direct = true;
+    few.skip = T::bit(T::Move);
+    CHECK(until(bare, few, any, 5).step == T::HoldStart);
+    // On the ship: how to look round, nothing of what is for the ground (and that not there).
+    T sea;
+    sea.start(0, 0);
+    T::Seen ship = s;
+    ship.at_sea = ship.near_enemy = ship.near_thing = ship.bomb = true;
+    CHECK(until(sea, ship, any, 5).step == T::Sea);
+    CHECK(until(sea, s, none, 0.1f).there >= 0 && until(sea, s, any, 5).step == T::Move);
+    CHECK(until(sea, ship, none, 0.1f).there >= 0 && until(sea, ship, any, 5).step == T::Sea);
+    CHECK(until(sea, ship, none, T::kRead + 2).there >= 0 && until(sea, ship, any, 5).step == T::HoldStart);
+    // Again.
+    t.again();
+    CHECK(t.told(false) == 0 && until(t, s, any, 5).step == T::Move);
+}
+
+void test_rub() {
+    using ph::direct::Rub;
+    const auto runs = [](auto move, int frames) {  // (the frames it rubs, of so many)
+        Rub r;
+        int fast = 0;
+        for (int i = 0; i < frames; i++) {
+            const auto [lx, ly, rx, ry, press] = move(i);
+            r.frame(lx, ly, rx, ry, press);
+            fast += r.fast();
+        }
+        return fast;
+    };
+    using At = std::tuple<float, float, float, float, bool>;
+    const float tau = 6.2831853f;
+    // At rest, with a stick that trembles or drifts a little: not.
+    CHECK(runs([](int) { return At{0, 0, 0, 0, false}; }, 300) == 0);
+    CHECK(runs([](int i) { return At{i % 2 * 0.02f, 0.1f, 0, i % 3 * 0.015f, false}; }, 300) == 0);
+    CHECK(runs([](int) { return At{0, 0.2f, 0.2f, 0, false}; }, 300) <= 10);  // (as they come there)
+    // Either stick: to and fro, round, slowly, half the way, or just held; a button over and over.
+    for (const bool left : {true, false}) {
+        const auto one = [left](float x, float y) { return left ? At{x, y, 0, 0, false} : At{0, 0, x, y, false}; };
+        CHECK(runs([&](int i) { return one(std::sin(float(i) * tau / 12), 0); }, 120) > 110);
+        CHECK(runs([&](int i) { return one(std::sin(float(i) * tau / 30), 0); }, 120) > 105);
+        CHECK(runs([&](int i) { return one(0.8f * std::sin(float(i) * tau / 40), 0.8f * std::cos(float(i) * tau / 40)); }, 120) > 110);
+        CHECK(runs([&](int i) { return one(0.45f * std::sin(float(i) * tau / 20), 0); }, 120) > 100);
+        CHECK(runs([&](int) { return one(0, 1); }, 120) > 110);
+        CHECK(runs([&](int i) { return one(i / 8 % 2 ? 1.0f : -1.0f, 0); }, 120) > 110);  // (keys)
+    }
+    CHECK(runs([](int i) { return At{0, 0, 0, 0, i % 8 == 0}; }, 120) > 110);
+    // And it ends soon after.
+    Rub r;
+    for (int i = 0; i < 60; i++) r.frame(i % 2 ? 1.0f : -1.0f, 0, 0, 0, false);
+    for (int i = 0; i < 60; i++) r.frame(0, 0, 0, 0, false);
+    CHECK(!r.fast());
+}
+
+void test_start_hold() {
+    using ph::StartHold;
+    StartHold s;
+    uint64_t now = 5000;
+    const auto run = [&](bool held, bool mine, uint64_t ms) {  // (a turn every 4 ms: how long Start was the game's, how often the menu)
+        std::pair<int, int> out{0, 0};
+        for (const uint64_t end = now + ms; now < end; now += 4) {
+            const StartHold::Out o = s.update(held, mine, now);
+            out.first += o.start, out.second += o.menu;
+        }
+        return out;
+    };
+    CHECK(run(false, true, 200) == std::pair(0, 0));
+    // Pressed: the game's when it is let go, long enough for it to hear.
+    CHECK(run(true, true, 80) == std::pair(0, 0));
+    std::pair<int, int> got = run(false, true, 400);
+    CHECK(got.second == 0 && got.first * 4 >= int(StartHold::kTap) - 8 && got.first * 4 <= int(StartHold::kTap) + 8);
+    // Held: the menu, once, and not the game's; nor when it is let go.
+    got = run(true, true, StartHold::kHold + 1500);
+    CHECK(got == std::pair(0, 1));
+    CHECK(run(false, true, 400) == std::pair(0, 0));
+    // Almost: the game's.
+    CHECK(run(true, true, StartHold::kHold - 100) == std::pair(0, 0));
+    CHECK(run(false, true, 400).first > 0);
+    // The menu opens by something else while it is held: nothing of it afterwards.
+    run(true, true, 300);
+    CHECK(run(true, false, 3000) == std::pair(0, 0) && run(true, true, 3000) == std::pair(0, 0) && run(false, true, 300) == std::pair(0, 0));
+    // Pressed under the menu, let go after: not the game's. And then as ever.
+    run(true, false, 100);
+    CHECK(run(false, true, 300) == std::pair(0, 0));
+    run(true, true, 60);
+    CHECK(run(false, true, 300).first > 0);
+}
+
+void test_pointer_asked() {
+    using ph::Pointer;
+    const auto run = [](Pointer& p, const Pointer::In& in, int frames) {
+        Pointer::Out o;
+        for (int i = 0; i < frames; i++) o = p.frame(in);
+        return o;
+    };
+    // Pushed all the way out of a place and into the next, and let go and pushed again: the left stick is nobody's there.
+    Pointer p;
+    Pointer::In in;
+    in.ly = 1, in.walking = in.control = true;
+    CHECK(!run(p, in, 60).shown);
+    in.control = false;
+    for (const bool faded : {false, true, false}) {
+        in.faded = faded;
+        for (const float push : {1.0f, 0.0f, -1.0f}) {
+            in.ly = push;
+            CHECK(!run(p, in, 80).shown);
+        }
+    }
+    // Nor does Act bring it (it goes on with the talk).
+    in.ly = 0, in.press = in.held = true;
+    Pointer::Out o = run(p, in, 1);
+    CHECK(!o.shown && !o.took && !o.touching);
+    in.press = in.held = false;
+    // The game waits for the stylus: the left stick moves it, once let go; not if it was pushed all along.
+    in.ly = 1, in.asked = true;
+    CHECK(!run(p, in, 200).shown);
+    in.ly = 0, run(p, in, 1), in.ly = -1;
+    o = run(p, in, 10);
+    CHECK(o.shown && o.y < 96 && o.x == 128);
+    // (pushed by chance as a menu comes: not yet)
+    Pointer q;
+    in.asked = false, in.ly = 0, run(q, in, 30), in.asked = true, run(q, in, 5), in.ly = 1;
+    CHECK(!run(q, in, 100).shown);
+    // Act brings it too, where it was, and then touches.
+    in.ly = 0, in.press = in.held = true;
+    o = run(q, in, 1);
+    CHECK(o.shown && o.took && !o.touching && o.x == 128 && o.y == 96);
+    in.press = false;
+    CHECK(!run(q, in, 3).touching);
+    in.held = false, run(q, in, 3);
+    in.press = in.held = true;
+    o = run(q, in, 1);
+    CHECK(o.took && o.touching);
+    in.press = in.held = false;
+    // What asked is over: it goes at once, by itself.
+    run(q, in, 2);
+    in.asked = false;
+    CHECK(!run(q, in, 1).shown);
+    in.asked = true;
+    CHECK(!run(q, in, 60).shown);
+    // As it fades nothing of it is seen nor touched.
+    in.rx = 1;
+    CHECK(run(q, in, 5).shown);
+    in.faded = in.press = in.held = true;
+    o = run(q, in, 1);
+    CHECK(!o.shown && !o.took && !o.touching);
+    in.faded = in.press = in.held = false, in.rx = 0;
+    CHECK(!run(q, in, 1).shown);
+    // The right one, where nothing asks for it: only if it is meant, and then till that is over.
+    Pointer r;
+    Pointer::In right;
+    right.rx = 1;
+    CHECK(!run(r, right, Pointer::kInsist - 1).shown);
+    right.rx = 0, run(r, right, 1), right.rx = 1;
+    CHECK(!run(r, right, Pointer::kInsist - 1).shown);
+    CHECK(run(r, right, 2).shown);
+    right.rx = 0;
+    CHECK(run(r, right, 60).shown);
+    right.press = right.held = true;
+    o = run(r, right, 1);
+    CHECK(o.took && o.touching);
+    right.press = right.held = false;
+    right.faded = true;
+    run(r, right, 10), right.faded = false;
+    CHECK(!run(r, right, 1).shown);
+    right.rx = 1, right.faded = true;
+    CHECK(!run(r, right, 200).shown);
+    // While Link takes orders it is there at once; a talk that begins takes it away.
+    Pointer l;
+    right = {};
+    right.rx = 1, right.control = true;
+    CHECK(run(l, right, 1).shown);
+    right.rx = 0, right.control = false;
+    CHECK(!run(l, right, 1).shown);
+}
+
+void test_pointer_leash() {
+    using ph::Pointer;
+    Pointer p;
+    Pointer::In in;
+    in.asked = true, in.speed = ph::kAimSpeeds - 1;
+    p.place(60, 70);
+    in.press = in.held = true;
+    Pointer::Out o = p.frame(in);
+    CHECK(o.shown && !o.touching && o.x == 60 && o.y == 70);  // (it comes where it was placed)
+    in.press = in.held = false, p.frame(in);
+    in.press = in.held = true, p.frame(in), in.press = false;
+    // A route drawn, its pen slower: it stays by it, the way it was pushed; as long as it is drawn.
+    in.rx = 1, in.leash = true, in.hx = 60, in.hy = 70;
+    for (int i = 0; i < 60; i++) {
+        o = p.frame(in);
+        CHECK(o.touching && o.x <= in.hx + Pointer::kLeash + 0.01f && o.x > in.hx && std::abs(o.y - 70) < 0.01f);
+        if (i < 20) in.hx += 4;
+    }
+    CHECK(o.x > 149);
+    in.rx = 0, in.ry = -1;  // (along the rocks that hold it)
+    for (int i = 0; i < 30; i++) o = p.frame(in);
+    CHECK(std::hypot(o.x - in.hx, o.y - in.hy) <= Pointer::kLeash + 0.01f && o.y < 62);
+    in.leash = false;
+    for (int i = 0; i < 10; i++) o = p.frame(in);
+    CHECK(o.y < 50);
+    // Only a press: it stays where it was put down, till it is let go.
+    in.still = true, in.ry = 1;
+    const float px = o.x, py = o.y;
+    for (int i = 0; i < 30; i++) {
+        o = p.frame(in);
+        CHECK(o.touching && o.x == px && o.y == py);
+    }
+    in.held = false;
+    for (int i = 0; i < 10; i++) o = p.frame(in);
+    CHECK(!o.touching && o.y > py + 5);
+    in.still = false;
+    // Not touching: where it likes.
+    in.held = false, in.leash = true, in.ry = 0, in.rx = -1;
+    for (int i = 0; i < 40; i++) o = p.frame(in);
+    CHECK(!o.touching && o.x < 60);
+}
+
+void test_pointer() {
+    using ph::Pointer;
+    Pointer p;
+    Pointer::In in;
+    in.control = true;
+    CHECK(!p.frame(in).shown);
+    in.press = in.held = true;  // (not to be seen: Act is Link's)
+    Pointer::Out o = p.frame(in);
+    CHECK(!o.took && !o.touching);
+    in.press = in.held = false;
+    in.rx = 1;
+    for (int i = 0; i < 10; i++) o = p.frame(in);
+    CHECK(o.shown && o.x > 140 && o.y == 96 && !o.touching);
+    in.rx = 0.1f;  // (the dead zone)
+    const float x = o.x;
+    CHECK(p.frame(in).x == x);
+    in.rx = 0;
+    in.press = in.held = true;
+    o = p.frame(in);
+    CHECK(o.took && o.touching);
+    in.press = false;
+    in.walking = true;  // (touching, it stays)
+    o = p.frame(in);
+    CHECK(!o.took && o.touching && o.shown);
+    in.held = false;
+    o = p.frame(in);
+    CHECK(!o.touching);
+    CHECK(!p.frame(in).shown);  // (he walks)
+    // In a menu the stick that walks does not hide it; at rest, after a while.
+    in.control = false, in.asked = true, in.rx = 0.5f;
+    p.frame(in);
+    in.rx = 0;
+    CHECK(p.frame(in).shown);
+    for (int i = 0; i < Pointer::kShown + 5; i++) o = p.frame(in);
+    CHECK(o.shown);
+    for (int i = 0; i < Pointer::kShownWaiting; i++) o = p.frame(in);
+    CHECK(!o.shown);
+    // Never off the screen: the wide one.
+    in.extra = 43, in.rx = -1, in.ry = -1;
+    for (int i = 0; i < 400; i++) o = p.frame(in);
+    CHECK(o.x == -43 && o.y == 0);
+    in.rx = in.ry = 1;
+    for (int i = 0; i < 400; i++) o = p.frame(in);
+    CHECK(o.x == 298 && o.y == 191);
+    in.extra = 0, in.rx = in.ry = 0;
+    CHECK(p.frame(in).x == 255);
+    float was = 0;  // (so fast as the player likes)
+    for (int speed = 0; speed < ph::kAimSpeeds; speed++) {
+        in.speed = speed, in.rx = -1;
+        for (int i = 0; i < 600; i++) p.frame(in);
+        in.rx = 1;
+        for (int i = 0; i < 20; i++) o = p.frame(in);
+        CHECK(o.x > was + 5);
+        was = o.x;
+        in.rx = 0;
+    }
+    p.hide();
+    CHECK(!p.frame(in).shown);
+}
 
 int main() {
     test_defaults();
@@ -803,6 +1635,17 @@ int main() {
     test_touch_turns();
     test_link_direction();
     test_dead_zone();
+    test_direct_keys();
+    test_direct_rules();
+    test_item_aim();
+    test_pointer();
+    test_bomb();
+    test_cursor();
+    test_tutorial();
+    test_pointer_asked();
+    test_pointer_leash();
+    test_rub();
+    test_start_hold();
     std::printf("test_controls: OK\n");
     return 0;
 }

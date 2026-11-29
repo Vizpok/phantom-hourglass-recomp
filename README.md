@@ -30,6 +30,9 @@ ARM9 code is statically recompiled to C and compiled ahead of time instead of em
   (Settings: 5, 10, 15 or 30 minutes, or none)
 - Language selector: English, French and Spanish, plus German and Italian on Europe dumps
 - Touch, keyboard and gamepad, every key and button of them to choose on PC; analog-stick movement; mic and blow buttons
+- (PC) *New* movement: Link moved directly, a lock-on, and a button each for the slash, the thrust (a jump at an enemy near), the
+  spin, the roll, the action (talk, open, lift, throw, push) and the item, without the stylus; the items turned to with a button or
+  the wheel (Controls: Movement, Original or New)
 - Android: movable on-screen controls, portrait mode with both screens stacked
 - Android: a minimap of the other screen in the bottom-left corner (landscape), like a game's corner map: tap it to
   swap the screens, hold it to move it, pinch it to resize it, or hide it with the MAP button. It moves above dialogue
@@ -154,17 +157,38 @@ Without Nix, install CMake 3.28+, Ninja, GCC and SDL3's build dependencies, then
 ## Controls
 
 **PC:** mouse is the stylus. Arrows = D-pad, X/Z/S/A = A/B/X/Y, Q/W = L/R, Enter/Right Shift = Start/Select.
-M = mic (shout), N = blow, C = close the lid. Esc pauses, and opens the game's own pause with it (a gamepad: click the left stick), F1 opens the settings. F5/F8
+M = mic (shout), N = blow, C = close the lid. Start (Enter) is the game's pause when it is let go; held, it is the menu. Esc pauses, and opens the game's own pause with it (a gamepad: Start, held, or its Guide button; its sticks, clicked, blow and shout), F1 opens the settings. F5/F8
 save/load a state, F9 continues. The mouse stays on the touch screen while you play, as the DS's frame keeps the stylus
 (Esc frees it; Settings, Mouse).
 Tab (or the right mouse button, a gamepad's left trigger) swaps the two screens, F2 stacks them (in a drawn console, as the Auto layout does in the
 title, the menus and the shops; Settings, Frame: a DS, DS Lite, DSi or DSi XL in nine colours, also all the time), F11 fullscreen, \` (hold) fast-forward. Gamepads work too.
 
-Those are the defaults: **Controls** (Esc) changes every key, mouse button and gamepad button. *Simple* shows the map on a drawn DS,
-for the keyboard or the gamepad; *Advanced* lists every action with two keys and two gamepad buttons each, and the assists (WASD to
-move Link with J/K/U/I as A/B/X/Y, hold or toggle for the mic and fast-forward, the stick's dead zone); *Dynamic* is the DS
-itself: choose a button of it and press what should do it, and what you press pushes its buttons in. Esc is always the pause. The
+Those are the defaults: **Controls** (Esc) changes every key, mouse button and gamepad button. *Simple* is the DS itself: choose a button of
+it, or a line beside it, and press what should do it; *Advanced* lists every action with two keys and two gamepad buttons each, and the assists (WASD to
+move Link with J/K/U/I as A/B/X/Y, hold or toggle for the mic and fast-forward, the stick's dead zone). Esc is always the pause. The
 changes are in `controls.ini` (data folder); deleted, the defaults are back.
+
+**Movement: New** (PC, the Controls page) is played like the series' other games. Keyboard: WASD move, J slash, K thrust (a jump at an
+enemy a little away), L spin, Space roll, E action, Q item, R and F (or the wheel) the next and the previous item, left Shift lock on.
+Gamepad, by its face buttons' place: left slash, bottom action (a roll with nothing there), right roll (what is carried: put down), top
+item; right shoulder thrust, right trigger spin, left trigger lock on, left shoulder the screens; the D-pad's left and right turn the
+items, up is the menu, down the map. The item's button is held to aim (either stick moves its mark, so fast as *Aiming speed* says, or
+the mouse) and let go to use it. A bomb stays in Link's hands: the action throws it, the roll's button lays it down, the item's button held
+aims it, and pressed again puts it away. On the ship the left stick looks round (the right one and the action only press what they touch); on the sea chart the stylus stays with the route's pen. The right stick moves a stylus for what is the stylus's alone; in the game's
+menus, its charts, its shops and a question's answers either stick does, or the action brings it, and the action touches there. It stays
+away from talks, animations and the way from a place to another. What holds Link lets go when the sticks are shaken. Mouse and touch go
+on as ever. Each way keeps its own keys.
+
+The first time with the keyboard, and the first with a gamepad, what each does is told as you play, a line at a time, when it is of use
+(Controls, Advanced, Tutorial: again). The game's pause says how the menu opens.
+
+Where the game wants the DS closed (an emblem on a wall, against the sea chart: lend it the chart, touch the sea), a button on the
+screen does it.
+
+In a dungeon the map shows the chests of that floor still shut, with the game's own mark (`chests=0` in settings.ini: not).
+
+**Layout: Auto** (Settings) follows what the game shows: the touch screen big and the map small; one tall picture where one screen goes on
+with the other's; both alike, side by side, where each looks from its own place (a boss and Link); one screen where the other is empty.
 
 **Android:** touch is the stylus. The small buttons are the menu (≡), TOP (top screen), ⟳ (portrait), MAP (the minimap), MIC, BLOW and
 LID.

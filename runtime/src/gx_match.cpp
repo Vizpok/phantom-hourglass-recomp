@@ -68,9 +68,18 @@ bool camera_copy(const std::vector<Entry>& e, size_t i, size_t cam) {
 }
 
 // Whether the command at e[i], on identity, translates by nothing, or in the view, before the camera is multiplied on
-// (Phantom Hourglass begins its particles with one or the other): it places no object.
+// (Phantom Hourglass begins its particles with one or the other): it places no object. Nor does a step towards the viewer
+// before a multiply that takes it further than that (the glow of a torch: it is drawn a little before its flame).
 bool places_nothing(const std::vector<Entry>& e, size_t i, size_t cam) {
     if (e[i].op != 0x1C || i + 3 > e.size()) return false;
+    if (const size_t m = i + 3; m < e.size() && (e[m].op == 0x18 || e[m].op == 0x19)) {
+        const size_t k = m + (e[m].op == 0x18 ? 12 : 9);
+        if (!e[i].param && !e[i + 1].param && k + 3 <= e.size()) {
+            int64_t far = 0;
+            for (size_t d = 0; d < 3; d++) far += std::llabs(int64_t(int32_t(e[k + d].param)));
+            if (far > std::llabs(int64_t(int32_t(e[i + 2].param)))) return true;
+        }
+    }
     return (!e[i].param && !e[i + 1].param && !e[i + 2].param) || (i + 3 < e.size() && camera_copy(e, i + 3, cam));
 }
 
@@ -407,6 +416,7 @@ struct Anchor {
     bool ok = false, view = false;
     int64_t t[3] = {0, 0, 0};
     int32_t r[9] = {};  // the 3x3 part of the matrix that places it (none: zero), which tells apart those in one place
+    int64_t p[3] = {0, 0, 0};  // and how far the multiplies onto it moved what is drawn (parts of one room, say)
 };
 
 std::vector<Anchor> anchors_of(const std::vector<Entry>& e, const std::vector<uint8_t>& mode,
@@ -450,7 +460,10 @@ std::vector<Anchor> anchors_of(const std::vector<Entry>& e, const std::vector<ui
                     cur = {kCamera, {}};
                     break;
                 }
-                if (!load && cur.base == kObject) break;  // (a node or part of the same object)
+                if (!load && cur.base == kObject) {  // (a node or part of the same object)
+                    for (size_t d = 0; d < 3; d++) cur.anchor.p[d] += int32_t(e[i + k + d].param);
+                    break;
+                }
                 if (cur.base == kIdentity && places_nothing(e, i, cam)) break;
                 if (cur.base == kIdentity && camera_copy(e, i, cam)) {
                     cur = {kCamera, {}};
@@ -610,6 +623,7 @@ std::vector<std::pair<size_t, size_t>> pair_chunks(const std::vector<Chunk>& ca,
                 const Anchor &p = aa[g.a[x]], &q = ab[g.b[y]];
                 int64_t turn = 0;
                 for (int k = 0; k < 9; k++) turn += std::llabs(int64_t(q.r[k]) - p.r[k]);
+                for (int k = 0; k < 3; k++) turn += std::llabs(q.p[k] - p.p[k]);
                 const int64_t d = std::llabs(q.t[0] - p.t[0]) + std::llabs(q.t[1] - p.t[1]) +
                                   std::llabs(q.t[2] - p.t[2]) + std::min(turn, kTurnMax);
                 const size_t order = x > y ? x - y : y - x;

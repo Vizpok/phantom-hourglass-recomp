@@ -19,7 +19,8 @@ constexpr std::array<const char*, size_t(kActionCount)> kIds = {
     "link_up", "link_down", "link_left", "link_right",
     "shout", "blow", "lid", "swap", "stack",
     "pause", "settings", "save_state", "load_state", "continue", "fast_forward",
-    "fullscreen", "smooth", "fps", "shot"};
+    "fullscreen", "smooth", "fps", "shot",
+    "slash", "thrust", "spin", "target", "roll", "act", "item", "lock", "next_item", "prev_item"};
 
 struct Named {
     int code;
@@ -57,8 +58,9 @@ constexpr Named kButtons[] = {
 // (an axis: * 2, + 1 its positive half; the triggers have only that one)
 constexpr Named kAxes[] = {{0, "left_x-"}, {1, "left_x+"}, {2, "left_y-"}, {3, "left_y+"}, {4, "right_x-"}, {5, "right_x+"},
                            {6, "right_y-"}, {7, "right_y+"}, {9, "left_trigger"}, {11, "right_trigger"}};
-constexpr const char* kDeadZones[] = {"small", "normal", "large"};
+constexpr const char* kDeadZones[] = {"small", "normal", "large", "largest"};
 constexpr const char* kHold[] = {"hold", "toggle"};
+constexpr const char* kAimSpeedIds[] = {"slowest", "slow", "normal", "fast", "fastest"};
 
 template <size_t N>
 const char* id_of(const Named (&names)[N], int code) {
@@ -139,20 +141,25 @@ Action take(Controls& c, const Binding& b) {
     return from;
 }
 
-bool sure_pause(const Slots& p) { return surely(p[kPadSlot]) || surely(p[kPadSlot + 1]); }
+bool sure_slots(const Slots& p) { return surely(p[kPadSlot]) || surely(p[kPadSlot + 1]); }
+// (Start, held, opens the menu too: start_hold.hpp)
+bool sure_pause(const Controls& c) { return sure_slots(c[Action::Pause]) || sure_slots(c[Action::Start]); }
 
-// The pause keeps Esc, first of its keys, and a button a gamepad surely has.
+// The pause keeps Esc, first of its keys, and a button a gamepad surely has, if Start has none.
 void keep_pause(Controls& c) {
     Slots& p = c[Action::Pause];
     const Binding esc = Binding::key(SDL_SCANCODE_ESCAPE);
     take(c, esc);
     if (p[0]) p[1] = p[0];
     p[0] = esc;
-    if (sure_pause(p)) return;
+    if (sure_pause(c)) return;
     const Controls defaults;
-    const Binding sure = defaults[Action::Pause][kPadSlot], second = p[kPadSlot] ? p[kPadSlot] : defaults[Action::Pause][kPadSlot + 1];
+    const Binding sure = Binding::pad(SDL_GAMEPAD_BUTTON_LEFT_STICK), second = p[kPadSlot] ? p[kPadSlot] : defaults[Action::Pause][kPadSlot];
     for (const Binding& b : {sure, second}) take(c, b);
     p[kPadSlot] = sure, p[kPadSlot + 1] = second;
+}
+void keep_pauses(Controls& c) {  // (both ways')
+    for (int i = 0; i < 2; i++) keep_pause(c), std::swap(c.at, c.other);
 }
 
 std::string trimmed(const std::string& s) {
@@ -186,12 +193,12 @@ Controls::Controls() {
     set(Action::Right, key(SDL_SCANCODE_RIGHT), {}, pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT), B::axis(SDL_GAMEPAD_AXIS_LEFTX, true));
     // The microphone: noise for shouting, the blow sample. The lid, closed.
     set(Action::Shout, key(SDL_SCANCODE_M), {}, pad(SDL_GAMEPAD_BUTTON_RIGHT_STICK));
-    set(Action::Blow, key(SDL_SCANCODE_N));
+    set(Action::Blow, key(SDL_SCANCODE_N), {}, pad(SDL_GAMEPAD_BUTTON_LEFT_STICK));
     set(Action::Lid, key(SDL_SCANCODE_C));
     // (the right button: the mouse is kept on the touch screen)
     set(Action::Swap, key(SDL_SCANCODE_TAB), B::mouse(SDL_BUTTON_RIGHT), B::axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, true));
     set(Action::Stack, key(SDL_SCANCODE_F2));
-    set(Action::Pause, key(SDL_SCANCODE_ESCAPE), {}, pad(SDL_GAMEPAD_BUTTON_LEFT_STICK), pad(SDL_GAMEPAD_BUTTON_GUIDE));
+    set(Action::Pause, key(SDL_SCANCODE_ESCAPE), {}, pad(SDL_GAMEPAD_BUTTON_GUIDE));  // (and Start, held)
     set(Action::Settings, key(SDL_SCANCODE_F1));
     set(Action::SaveState, key(SDL_SCANCODE_F5));
     set(Action::LoadState, key(SDL_SCANCODE_F8));
@@ -201,6 +208,52 @@ Controls::Controls() {
     set(Action::Smooth, key(SDL_SCANCODE_F3));
     set(Action::Fps, key(SDL_SCANCODE_F4));
     set(Action::Shot, key(SDL_SCANCODE_F12));
+
+    // The new way: the left hand moves, the right one does. What is not here is as above.
+    const auto original = at;
+    const auto axis = [](SDL_GamepadAxis a, bool positive) { return B::axis(a, positive); };
+    set(Action::LinkUp, key(SDL_SCANCODE_W));
+    set(Action::LinkLeft, key(SDL_SCANCODE_A));
+    set(Action::LinkDown, key(SDL_SCANCODE_S));
+    set(Action::LinkRight, key(SDL_SCANCODE_D));
+    set(Action::Slash, key(SDL_SCANCODE_J), {}, pad(SDL_GAMEPAD_BUTTON_WEST));
+    set(Action::Thrust, key(SDL_SCANCODE_K), {}, pad(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER));  // (and at an enemy near, a jump)
+    set(Action::Spin, key(SDL_SCANCODE_L), {}, axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, true));
+    set(Action::Roll, key(SDL_SCANCODE_SPACE), {}, pad(SDL_GAMEPAD_BUTTON_EAST));
+    set(Action::Act, key(SDL_SCANCODE_E), {}, pad(SDL_GAMEPAD_BUTTON_SOUTH));
+    set(Action::Item, key(SDL_SCANCODE_Q), {}, pad(SDL_GAMEPAD_BUTTON_NORTH));
+    set(Action::Lock, key(SDL_SCANCODE_LSHIFT), {}, axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, true));
+    set(Action::NextItem, key(SDL_SCANCODE_R), {}, pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT));
+    set(Action::PrevItem, key(SDL_SCANCODE_F), {}, pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT));
+    set(Action::Swap, key(SDL_SCANCODE_TAB), B::mouse(SDL_BUTTON_RIGHT), pad(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER));
+    // (the DS's: its D-pad says all its face buttons do, and its shoulders are the item's. The gamepad's goes to the items;
+    // up and down are its menu and its map, and View, which would be its inventory -- in the menu too --, its items' bar.)
+    set(Action::A, key(SDL_SCANCODE_X));
+    set(Action::B, key(SDL_SCANCODE_Z));
+    set(Action::X, key(SDL_SCANCODE_U));
+    set(Action::Y, key(SDL_SCANCODE_Y));
+    set(Action::L, key(SDL_SCANCODE_O));
+    set(Action::R, key(SDL_SCANCODE_P));
+    set(Action::Up, key(SDL_SCANCODE_UP));
+    set(Action::Down, key(SDL_SCANCODE_DOWN), {}, pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN));
+    set(Action::Left, key(SDL_SCANCODE_LEFT), {}, pad(SDL_GAMEPAD_BUTTON_DPAD_UP));
+    set(Action::Right, key(SDL_SCANCODE_RIGHT), {}, pad(SDL_GAMEPAD_BUTTON_BACK));
+    set(Action::Select, key(SDL_SCANCODE_RSHIFT), key(SDL_SCANCODE_BACKSPACE));
+    other = at;
+    at = original;
+}
+
+void set_direct(Controls& c, bool on) {
+    if (c.direct == on) return;
+    std::swap(c.at, c.other);
+    c.direct = on;
+}
+
+Controls restored(const Controls& c) {
+    Controls out;
+    set_direct(out, c.direct);
+    out.other = c.other;
+    return out;
 }
 
 Action action_of(const Controls& c, const Binding& b) {
@@ -247,7 +300,7 @@ Assigned assign(Controls& c, Action a, int slot, const Binding& b) {
     take(after, b);
     after[a][size_t(slot)] = b;
     close_up(after[a]);
-    if (!sure_pause(after[Action::Pause])) return {Refused::LastPause, from};
+    if (!sure_pause(after)) return {Refused::LastPause, from};
     c = after;
     return {Refused::No, from};
 }
@@ -258,7 +311,7 @@ Refused clear(Controls& c, Action a, int slot) {
     if (a == Action::Pause && slot == 0) return Refused::Reserved;
     const Binding was = s[size_t(slot)];
     s[size_t(slot)] = {};
-    if (!sure_pause(c[Action::Pause])) return s[size_t(slot)] = was, Refused::LastPause;
+    if (!sure_pause(c)) return s[size_t(slot)] = was, Refused::LastPause;
     close_up(s);
     return Refused::No;
 }
@@ -357,7 +410,7 @@ bool set_letters(Controls& c, bool by_letter) {
         s[kPadSlot] = Binding::pad(by_letter ? f.letter : f.place);
     }
     for (Slots& s : after.at) close_up(s);
-    if (!sure_pause(after[Action::Pause])) return false;
+    if (!sure_pause(after)) return false;
     c = after;
     return true;
 }
@@ -366,27 +419,8 @@ bool set_letters(Controls& c, bool by_letter) {
 const char* action_id(Action a) { return a == Action::None || a == Action::Count ? "" : kIds[size_t(a)]; }
 
 namespace {
-// A line; the pause may be without its own after it (keep_pause).
-bool take_line(Controls& c, const std::string& raw) {
-    const std::string line = trimmed(raw);
-    const size_t eq = line.find('=');
-    if (line.empty() || line[0] == '#' || eq == std::string::npos) return false;
-    const std::string k = trimmed(line.substr(0, eq)), v = trimmed(line.substr(eq + 1));
-    const auto choice = [&v](const auto& names) {
-        for (size_t i = 0; i < std::size(names); i++)
-            if (v == names[i]) return int(i);
-        return -1;
-    };
-    if (k == "mic" || k == "fast_forward") {
-        const int n = choice(kHold);
-        if (n >= 0) (k == "mic" ? c.mic_toggle : c.ff_toggle) = n == 1;
-        return n >= 0;
-    }
-    if (k == "dead_zone") {
-        const int n = choice(kDeadZones);
-        if (n >= 0) c.dead_zone = n;
-        return n >= 0;
-    }
+// "slash.keys" or "slash.pad", and the names of its keys.
+bool take_keys(Controls& c, const std::string& k, const std::string& v) {
     const size_t dot = k.rfind('.');
     if (dot == std::string::npos) return false;
     const std::string id = k.substr(0, dot), side = k.substr(dot + 1);
@@ -413,11 +447,55 @@ bool take_line(Controls& c, const std::string& raw) {
     c[a][first] = got[0], c[a][first + 1] = got[1];
     return true;
 }
-}  // namespace
 
+// A line; the pause may be without its own after it (keep_pause).
+bool take_line(Controls& c, const std::string& raw) {
+    const std::string line = trimmed(raw);
+    const size_t eq = line.find('=');
+    if (line.empty() || line[0] == '#' || eq == std::string::npos) return false;
+    const std::string k = trimmed(line.substr(0, eq)), v = trimmed(line.substr(eq + 1));
+    const auto choice = [&v](const auto& names) {
+        for (size_t i = 0; i < std::size(names); i++)
+            if (v == names[i]) return int(i);
+        return -1;
+    };
+    if (k == "movement") {
+        if (v != "new" && v != "original") return false;
+        set_direct(c, v == "new");
+        return true;
+    }
+    if (k.compare(0, 4, "new.") == 0) {  // (the new way's keys, whichever is chosen)
+        const bool was = c.direct;
+        set_direct(c, true);
+        const bool known = take_keys(c, k.substr(4), v);
+        set_direct(c, was);
+        return known;
+    }
+    if (k == "mic" || k == "fast_forward") {
+        const int n = choice(kHold);
+        if (n >= 0) (k == "mic" ? c.mic_toggle : c.ff_toggle) = n == 1;
+        return n >= 0;
+    }
+    if (k == "aim_speed") {
+        const int n = choice(kAimSpeedIds);
+        if (n >= 0) c.aim_speed = n;
+        return n >= 0;
+    }
+    if (k == "dead_zone") {
+        const int n = choice(kDeadZones);
+        if (n >= 0) c.dead_zone = n;
+        return n >= 0;
+    }
+    const bool was = c.direct;  // (the others are the game's own way's)
+    set_direct(c, false);
+    const bool known = take_keys(c, k, v);
+    set_direct(c, was);
+    return known;
+}
+}  // namespace
 bool read_line(Controls& c, const std::string& line) {
     const bool known = take_line(c, line);
-    keep_pause(c);
+    keep_pauses(c);
     return known;
 }
 
@@ -437,7 +515,7 @@ Controls read_controls(std::istream& in, std::vector<std::string>* others) {
         while (!line.empty() && line.back() == '\r') line.pop_back();
         if (!take_line(c, line) && others && others->size() < kOthers && worth_keeping(line)) others->push_back(line);
     }
-    keep_pause(c);  // (at the end: what another line took of it, a later one may have made up for)
+    keep_pauses(c);  // (at the end: what another line took of it, a later one may have made up for)
     return c;
 }
 
@@ -445,28 +523,31 @@ void write_controls(std::ostream& out, const Controls& c, const std::vector<std:
     const Controls defaults;
     out << kHead << "\n";
     for (const std::string& line : others) out << line << "\n";  // (first: what is known counts)
-    for (int a = 0; a < kActionCount; a++)
-        for (const bool pad : {false, true}) {
-            const size_t i = pad ? size_t(kPadSlot) : 0;
-            const Slots &s = c.at[size_t(a)], &d = defaults.at[size_t(a)];
-            if (s[i] == d[i] && s[i + 1] == d[i + 1]) continue;
-            out << kIds[size_t(a)] << (pad ? ".pad=" : ".keys=") << binding_id(s[i]);
-            if (s[i + 1]) out << ", " << binding_id(s[i + 1]);
-            out << "\n";
-        }
+    if (c.direct) out << "movement=new\n";
+    for (const bool fresh : {false, true})
+        for (int a = 0; a < kActionCount; a++)
+            for (const bool pad : {false, true}) {
+                const size_t i = pad ? size_t(kPadSlot) : 0;
+                const Slots &s = (c.direct == fresh ? c.at : c.other)[size_t(a)], &d = (fresh ? defaults.other : defaults.at)[size_t(a)];
+                if (s[i] == d[i] && s[i + 1] == d[i + 1]) continue;
+                out << (fresh ? "new." : "") << kIds[size_t(a)] << (pad ? ".pad=" : ".keys=") << binding_id(s[i]);
+                if (s[i + 1]) out << ", " << binding_id(s[i + 1]);
+                out << "\n";
+            }
     if (c.mic_toggle) out << "mic=" << kHold[1] << "\n";
     if (c.ff_toggle) out << "fast_forward=" << kHold[1] << "\n";
-    if (c.dead_zone != defaults.dead_zone) out << "dead_zone=" << kDeadZones[std::clamp(c.dead_zone, 0, 2)] << "\n";
+    if (c.aim_speed != defaults.aim_speed) out << "aim_speed=" << kAimSpeedIds[std::clamp(c.aim_speed, 0, 4)] << "\n";
+    if (c.dead_zone != defaults.dead_zone) out << "dead_zone=" << kDeadZones[std::clamp(c.dead_zone, 0, 3)] << "\n";
 }
 
 // ---- what is held --------------------------------------------------------------------------------------------------
 float link_dead_zone(int dead_zone) {
-    constexpr float kZones[] = {0.12f, 0.22f, 0.36f};
-    return kZones[std::clamp(dead_zone, 0, 2)];
+    constexpr float kZones[] = {0.12f, 0.22f, 0.36f, 0.5f};
+    return kZones[std::clamp(dead_zone, 0, 3)];
 }
 float dpad_dead_zone(int dead_zone) {
-    constexpr float kZones[] = {0.22f, 0.35f, 0.52f};
-    return kZones[std::clamp(dead_zone, 0, 2)];
+    constexpr float kZones[] = {0.22f, 0.35f, 0.52f, 0.62f};
+    return kZones[std::clamp(dead_zone, 0, 3)];
 }
 
 ActionSet HeldActions::update(const Controls& c, const bool* keys, uint32_t mouse, const PadNow* pad, bool analog) {

@@ -7,9 +7,11 @@
 #include <cstdlib>
 
 #include "autosave.hpp"
+#include "cameras.hpp"
 #include "dual_3d.hpp"
 #include "game_pause.hpp"
 #include "hd_layout.hpp"
+#include "auto_settle.hpp"
 #include "sand_glass.hpp"
 #include "layout.hpp"
 
@@ -249,6 +251,160 @@ struct Glass {
     static bool is_sand(uint32_t p) { return p == kSandDark || p == kSandMid || p == kSandLight; }
 };
 
+// The pause: in the middle of the big screen, or of both when they are alike, whatever the layout.
+void test_pause_place() {
+    const auto middle = [](const ph::Rect& r, float x, float y) { return std::abs(r.x + r.w / 2 - x) < 1.5f && std::abs(r.y + r.h / 2 - y) < 1.5f; };
+    for (const auto& [w, h] : {std::pair{1920.0f, 1080.0f}, std::pair{1280.0f, 800.0f}, std::pair{2560.0f, 1440.0f}, std::pair{800.0f, 600.0f}})
+        for (const bool framed : {false, true})
+            for (const int console : {-1, 1})
+                for (const int extra : {0, 43}) {
+                    ph::AutoView av;
+                    av.mode = ph::AutoView::Stacked;
+                    ph::Views v = ph::views_for(w, h, ph::Layout::Auto, av, false, extra, 1, framed, console, false);
+                    CHECK(middle(ph::pause_place(v), w / 2, v.console >= 0 ? (v.top.y + v.bottom.y + v.bottom.h) / 2 : h / 2));
+                    CHECK(std::abs(ph::pause_place(v).y + ph::pause_place(v).h / 2 - h / 2) < h * 0.06f);
+                    for (const int main : {0, 1}) {
+                        av.mode = ph::AutoView::BigSmall, av.main = main;
+                        v = ph::views_for(w, h, ph::Layout::Auto, av, false, extra, 1, framed, -1, false);
+                        CHECK(ph::pause_place(v) == (main ? v.bottom : v.top) && ph::pause_place(v).h >= (main ? v.top : v.bottom).h);
+                        av.mode = ph::AutoView::Single;
+                        v = ph::views_for(w, h, ph::Layout::Auto, av, false, extra, 1, framed, -1, false);
+                        CHECK(middle(ph::pause_place(v), w / 2, h / 2));
+                    }
+                    for (const ph::Layout l : {ph::Layout::Both, ph::Layout::Top, ph::Layout::Bottom})
+                        CHECK(middle(ph::pause_place(ph::views_for(w, h, l, av, false, extra, 1, framed, -1, false)), w / 2, h / 2));
+                }
+    CHECK(ph::pause_place(ph::Views{}).w == 0);
+}
+
+// The automatic layout: soon, but not for a flash, nor over and over.
+void test_auto_settle() {
+    using ph::AutoSettle;
+    using ph::AutoView;
+    using Seen = AutoSettle::Seen;
+    const Seen play{false, false, false, false, 0}, map{false, false, true, false, 60}, title{true, false, true, false, 60}, talk{false, true, false, false, 60},
+        boss{true, false, true, false, 0}, black{false, true, true, false, 60};
+    const auto is = [](const AutoView& v, AutoView::Mode mode, int main = 1) { return v.mode == mode && v.main == main; };
+    CHECK(is(AutoSettle::candidate(play), AutoView::BigSmall) && is(AutoSettle::candidate(map), AutoView::Stacked));
+    Seen split = boss, hidden = title;
+    split.two_views = hidden.two_views = true;
+    CHECK(is(AutoSettle::candidate(title), AutoView::Stacked) && is(AutoSettle::candidate(boss), AutoView::Stacked));
+    CHECK(is(AutoSettle::candidate(split), AutoView::Split) && is(AutoSettle::candidate(hidden), AutoView::Split));  // (its HUD away or not)
+    CHECK(is(AutoSettle::candidate(talk), AutoView::Single, 1) && is(AutoSettle::candidate(black), AutoView::Single, 0));
+    CHECK(is(AutoSettle::candidate({false, false, true, false, 3}), AutoView::BigSmall));  // (a moment without the HUD)
+    CHECK(is(AutoSettle::candidate({false, false, false, false, 600}), AutoView::BigSmall));  // (a talk in the field)
+    CHECK(is(AutoSettle::candidate({true, false, true, true, 0}), AutoView::Stacked));  // (the software renderer)
+    // How many frames it takes, with each seen so long before.
+    const auto takes = [](AutoSettle& a, const Seen& s, int most) {
+        for (int i = 1; i <= most; i++)
+            if (a.frame(s)) return i;
+        return -1;
+    };
+    const auto rest = [](AutoSettle& a, const Seen& s, int frames) {
+        bool changed = false;
+        for (int i = 0; i < frames; i++) changed |= a.frame(s);
+        return changed;
+    };
+    AutoSettle a;
+    CHECK(!rest(a, play, 400) && is(a.now(), AutoView::BigSmall));
+    int n = takes(a, map, 400);
+    CHECK(n > 8 && n <= AutoSettle::kSettle + 1 && is(a.now(), AutoView::Stacked));
+    CHECK(!rest(a, map, 40));
+    n = takes(a, play, 400);  // (and back as soon)
+    CHECK(n > 8 && n <= AutoSettle::kSettle + 1 && is(a.now(), AutoView::BigSmall));
+    // At once after a change: what it shows is kept a little first.
+    AutoSettle soon;
+    rest(soon, play, 400);
+    CHECK(takes(soon, map, 400) > 0);
+    n = takes(soon, play, 400);
+    CHECK(n >= AutoSettle::kHold && n <= AutoSettle::kHold + 2);
+    // The intro's flashes (as traced: 1-9 frames each): none of them.
+    AutoSettle intro;
+    CHECK(!rest(intro, black, 9) && !rest(intro, play, 16));
+    CHECK(rest(intro, map, 110) && is(intro.now(), AutoView::Stacked));
+    CHECK(!rest(intro, black, 4) && !rest(intro, play, 5) && !rest(intro, map, 3) && !rest(intro, play, 1) && !rest(intro, title, 60));
+    // Over and over: it stops following.
+    AutoSettle over;
+    rest(over, play, 400);
+    int changes = 0;
+    for (int i = 0; i < 1800; i++) changes += over.frame(i / 20 % 2 ? play : map);
+    CHECK(changes <= 6);
+    changes = 0;
+    for (int i = 0; i < 1800; i++) changes += over.frame(i / 60 % 2 ? play : map);  // (every second: at most every two)
+    CHECK(changes <= 1800 / 90);
+    rest(over, play, 600);  // (and it follows again after a while)
+    n = takes(over, map, 400);
+    CHECK(n <= AutoSettle::kSettle + 1);
+    // A state loaded: at once.
+    AutoSettle load;
+    rest(load, play, 400), rest(load, map, 20);
+    load.loaded();
+    n = takes(load, title, 60);
+    CHECK(n == -1 && takes(load, talk, 1) == -1);  // (alike: nothing; another:)
+    load.loaded();
+    n = takes(load, play, 60);
+    CHECK(n > 0 && n <= 6);
+}
+
+void test_sand_motion() {
+    using ph::SandMotion;
+    constexpr uint32_t kAll = 36000;
+    // All of it, out of the temple: below, still, however long.
+    SandMotion m;
+    uint64_t now = 1000;
+    for (int i = 0; i < 300; i++, now += 16) {
+        const SandMotion::Look l = m.frame(kAll, kAll, now);
+        CHECK(l.above == 0 && !l.falls && l.turn == 0);
+    }
+    // It starts to go: turned over, all of it above then, and falls.
+    uint32_t left = kAll;
+    float last = 0;
+    const uint64_t began = now;
+    for (; now < began + SandMotion::kTurn; now += 16) {  // (half a turn, its sand as it was; then it is above)
+        const SandMotion::Look l = m.frame(--left, kAll, now);
+        CHECK(!l.falls && l.above == 0 && l.turn >= last && l.turn - last < 0.06f && l.turn < 1);
+        last = l.turn;
+    }
+    CHECK(last > 0.95f);
+    for (int i = 0; i < 100; i++, now += 16) {
+        const SandMotion::Look l = m.frame(--left, kAll, now);
+        CHECK(l.falls && l.turn == 0 && std::abs(l.above - float(left) / float(kAll)) < 0.0001f);
+    }
+    // Where the time does not count it stops falling, soon; the sand stays where it is. And on.
+    for (const uint64_t from = now; now < from + SandMotion::kStill - 20; now += 16) CHECK(m.frame(left, kAll, now).falls);
+    now += 60;
+    for (int i = 0; i < 100; i++, now += 16) {
+        const SandMotion::Look l = m.frame(left, kAll, now);
+        CHECK(!l.falls && l.turn == 0 && l.above > 0.99f && l.above < 1);
+    }
+    left -= 1800;  // (hit by a Phantom)
+    CHECK(m.frame(left, kAll, now).falls);
+    left += 900;  // (sand in a pot: more above)
+    now += 16;
+    CHECK(std::abs(m.frame(left, kAll, now).above - float(left) / float(kAll)) < 0.0001f);
+    // None left: all below, and nothing falls.
+    now += 16;
+    CHECK(m.frame(0, kAll, now).above == 0 && !m.frame(0, kAll, now).falls);
+    // All of it again (out of the temple): turned back, and at rest.
+    now += 16;
+    last = 0;
+    SandMotion::Look l;
+    for (const uint64_t from = now; now < from + SandMotion::kTurn + 32; now += 16) {
+        l = m.frame(kAll, kAll, now);
+        CHECK(!l.falls && (l.turn == 0 || (l.above == 1 && l.turn >= last)));
+        if (l.turn > 0) last = l.turn;
+    }
+    CHECK(last > 0.95f && l.turn == 0 && l.above == 0);
+    // A state loaded in the temple, or more sand for it: as it is, without turning. No hourglass: nothing.
+    SandMotion other;
+    l = other.frame(12000, kAll, 5);
+    CHECK(l.turn == 0 && l.above > 0.3f && l.above < 0.35f && !l.falls);
+    l = other.frame(43200, 43200, 21);
+    CHECK(l.turn == 0 && l.above == 0 && !l.falls);
+    SandMotion none;
+    for (uint64_t t = 0; t < 2000; t += 100) CHECK(none.frame(0, 0, t).above == 0 && !none.frame(0, 0, t).falls && none.frame(0, 0, t).turn == 0);
+}
+
 void test_sand_glass() {
     Glass g;
     ph::SandGlass s;
@@ -301,6 +457,13 @@ void test_sand_glass() {
     const std::vector<uint32_t> half = s.picture(0.5f, 0);
     CHECK(Glass::is_sand(half[size_t(27 * Glass::W + Glass::W / 2 + 2)]) && !Glass::is_sand(half[size_t(10 * Glass::W + Glass::W / 2 + 2)]));
     CHECK(Glass::is_sand(half[size_t(51 * Glass::W + Glass::W / 2 + 2)]) && !Glass::is_sand(half[size_t(34 * Glass::W + Glass::W / 2 + 1)]));
+    // Still: nothing falls, whatever is above.
+    for (const float level : {0.0f, 0.3f, 1.0f}) {
+        const std::vector<uint32_t> still = s.picture(level, 0, false);
+        for (int step = 1; step < 5; step++) CHECK(s.picture(level, step, false) == still);
+        if (level > 0) CHECK(s.picture(level, 0) != still);
+    }
+    // Turning, it is lower, in the middle of its place, and no wider; whole again, as it was.
     // What is not an hourglass is left alone.
     ph::SandGlass none;
     CHECK(!none.build(g.atlas, g.low, g.low) || none.ok());
@@ -409,6 +572,80 @@ void test_console_places() {
     }
 }
 
+// Two pictures: both alike, side by side or one over the other, whichever is bigger; never over each other.
+void test_split() {
+    AutoView av;
+    av.mode = AutoView::Split;
+    for (const auto& [w, h] : {std::pair{1920.0f, 1080.0f}, std::pair{1280.0f, 800.0f}, std::pair{3440.0f, 1440.0f}, std::pair{1024.0f, 768.0f},
+                               std::pair{800.0f, 1280.0f}, std::pair{600.0f, 600.0f}})
+        for (const bool framed : {false, true})
+            for (const int main : {0, 1}) {
+                av.main = main;
+                const Views v = ph::views_for(w, h, Layout::Auto, av, false, 43, 1, framed, -1, false);
+                CHECK(v.top_shown && v.bottom_shown && v.small_layer < 0 && v.console < 0);
+                CHECK(near(v.top.w, v.bottom.w) && near(v.top.h, v.bottom.h) && near(v.top.w * 3, v.top.h * 4));
+                for (const ph::Rect& r : {v.top, v.bottom}) CHECK(r.x >= -0.01f && r.y >= -0.01f && r.x + r.w <= w + 0.01f && r.y + r.h <= h + 0.01f);
+                const bool side = near(v.top.y, v.bottom.y);
+                CHECK(side == (w > h * 1.1f) || w == h);
+                if (side) CHECK(main ? v.bottom.x >= v.top.x + v.top.w + 5 : v.top.x >= v.bottom.x + v.bottom.w + 5);
+                else CHECK(v.bottom.y >= v.top.y + v.top.h + 5);
+                if (side && w > 1000 && w < h * 2) CHECK(v.top.w > w * 0.44f);
+                const ph::Rect p = ph::pause_place(v);
+                CHECK(std::abs(p.x + p.w / 2 - w / 2) < 1.5f && std::abs(p.y + p.h / 2 - h / 2) < 1.5f);
+            }
+    // (In the DS's frame, always: in the console, as ever.)
+    CHECK(ph::views_for(1920, 1080, Layout::Auto, av, false, 0, 1, true, 2, true).console == 2);
+    CHECK(ph::views_for(1920, 1080, Layout::Auto, av, false, 0, 1, true, 2, false).console < 0);
+}
+
+// A tall picture or two: where the game's two cameras look from.
+void test_cameras() {
+    const auto camera = [](float ex, float ey, float ez, float pitch, float yaw) {
+        // (right, up, back: the view's axes, each a column; the translation the eye's, turned)
+        const float cp = std::cos(pitch), sp = std::sin(pitch), cy = std::cos(yaw), sy = std::sin(yaw);
+        const float axis[3][3] = {{cy, 0, -sy}, {sp * sy, cp, sp * cy}, {cp * sy, -sp, cp * cy}};
+        const float eye[3] = {ex, ey, ez};
+        ph::Camera c;
+        for (int j = 0; j < 3; j++) {
+            float t = 0;
+            for (int i = 0; i < 3; i++) c.m[size_t(i * 3 + j)] = int32_t(std::lround(axis[j][i] * 4096)), t -= eye[i] * axis[j][i];
+            c.m[size_t(9 + j)] = int32_t(std::lround(t * 4096));
+        }
+        return c;
+    };
+    // As the game had them: the title's (the same eye, 41 degrees apart), twice; a shop's.
+    const auto as = [](std::array<float, 12> m) {
+        ph::Camera c;
+        for (size_t i = 0; i < 12; i++) c.m[i] = int32_t(std::lround(m[i] * 4096));
+        return c;
+    };
+    const ph::Camera low = as({-1, 0, 0, 0, .3214f, .9469f, 0, .9469f, -.3214f, 0, -1.52f, -5.29f}), high = as({-1, 0, 0, 0, .8673f, .4978f, 0, .4978f, -.8673f, 0, -4.76f, -2.75f});
+    CHECK(ph::one_picture(low, high) && ph::one_picture(high, low) && ph::one_picture(low, low));
+    const ph::Camera keeper = as({1, 0, 0, 0, .996f, .0897f, 0, -.0897f, .996f, 4, 0, -13.99f}), counter = as({1, 0, 0, 0, .28f, .96f, 0, -.96f, .28f, 4, 11.55f, -7.42f});
+    CHECK(!ph::one_picture(keeper, counter));
+    // Told while the engine takes turns; kept as they end, whatever the cameras are then; and not of a moment.
+    ph::TwoPictures told;
+    bool top = false, two = false;
+    const auto frames = [&](int n, bool dual, bool turns, bool as_two) {
+        for (int i = 0; i < n; i++) two = told.frame(dual, turns ? top = !top : top, [&] { return as_two; });
+        return two;
+    };
+    CHECK(!frames(60, true, true, false) && !frames(30, true, false, true));  // (the title, and then the field)
+    CHECK(!frames(60, false, false, true));
+    CHECK(!frames(ph::TwoPictures::kAgree - 1, true, true, true) && frames(2, true, true, true));
+    CHECK(frames(30, true, false, false) && frames(3, true, true, false) && frames(3, true, true, true) && frames(5, true, true, false));
+    CHECK(!frames(2, true, true, false) && !frames(1, false, false, false));
+    // Any eye, any way: tilted is one, moved or turned is two. One that follows Link may be a frame behind.
+    for (const float yaw : {0.0f, 1.0f, 3.1f, -2.0f})
+        for (const float far : {0.0f, 8.0f, 60.0f}) {
+            const ph::Camera c = camera(far, 10, -far, -0.9f, yaw);
+            CHECK(ph::one_picture(c, camera(far, 10, -far, -0.2f, yaw)));
+            CHECK(ph::one_picture(c, camera(far + 0.2f, 10, -far - 0.2f, -0.2f, yaw)));
+            CHECK(!ph::one_picture(c, camera(far, 12, -far, -0.2f, yaw)) && !ph::one_picture(c, camera(far + 3, 10, -far, -0.9f, yaw)));
+            CHECK(!ph::one_picture(c, camera(far, 10, -far, -0.9f, yaw + 0.6f)));
+        }
+}
+
 // The DS frame: both screens always, also in play; but not for a screen the player chose alone.
 void test_always() {
     AutoView big, single;
@@ -501,11 +738,16 @@ int main() {
     test_game_pause();
     test_hd_layout();
     test_sand_glass();
+    test_sand_motion();
+    test_pause_place();
+    test_auto_settle();
     test_autosave();
     test_console_places();
     test_no_console();
     test_always();
     test_dual_3d();
+    test_split();
+    test_cameras();
     std::puts("layout: ok");
     return 0;
 }

@@ -352,10 +352,17 @@ void GlPresenter::begin(int width, int height) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
-void GlPresenter::quad(const Rect& r, float u0, float v0, float u1, float v1) {
+void GlPresenter::quad(const Rect& r, float u0, float v0, float u1, float v1, float angle) {
     const float x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h;
-    const float v[24] = {x0, y0, u0, v0, x1, y0, u1, v0, x1, y1, u1, v1,
-                         x0, y0, u0, v0, x1, y1, u1, v1, x0, y1, u0, v1};
+    float v[24] = {x0, y0, u0, v0, x1, y0, u1, v0, x1, y1, u1, v1,
+                   x0, y0, u0, v0, x1, y1, u1, v1, x0, y1, u0, v1};
+    if (angle != 0) {
+        const float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, c = std::cos(angle), s = std::sin(angle);
+        for (int i = 0; i < 24; i += 4) {
+            const float dx = v[i] - cx, dy = v[i + 1] - cy;
+            v[i] = cx + dx * c - dy * s, v[i + 1] = cy + dx * s + dy * c;
+        }
+    }
     glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof v, v);
     glDrawArrays(GL_TRIANGLES, 0, 6);
 }
@@ -593,7 +600,7 @@ void GlPresenter::update_sprite(const SpriteRect& r, const uint32_t* rgba) {
     glActiveTexture(GL_TEXTURE0);
 }
 
-void GlPresenter::sprite(const SpriteRect& src, const Rect& dst, bool silhouette, uint32_t silhouette_argb, float alpha) {
+void GlPresenter::sprite(const SpriteRect& src, const Rect& dst, bool silhouette, uint32_t silhouette_argb, float alpha, float angle) {
     if (!sprite_tex_ || src.w <= 0) return;
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, sprite_tex_);
@@ -602,7 +609,7 @@ void GlPresenter::sprite(const SpriteRect& src, const Rect& dst, bool silhouette
     set_color(u_color_, silhouette_argb);
     glUniform4f(u_param_, silhouette ? 1.0f : 0.0f, alpha, 0, 0);
     const float sw = float(sprite_w_), sh = float(sprite_h_);
-    quad(dst, float(src.x) / sw, float(src.y) / sh, float(src.x + src.w) / sw, float(src.y + src.h) / sh);
+    quad(dst, float(src.x) / sw, float(src.y) / sh, float(src.x + src.w) / sw, float(src.y + src.h) / sh, angle);
 }
 
 void GlPresenter::gold_frame(const Rect& r, float n, float d, float u, uint32_t light, uint32_t deep) {

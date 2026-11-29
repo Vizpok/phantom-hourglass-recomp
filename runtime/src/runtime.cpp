@@ -398,6 +398,14 @@ void RuntimeImpl::end_frame() {
     frame.engine_a_top = n.GPU.ScreenSwap;
     frame.other_blank = engine_b_blank(n);
     frame.veiled = veiled(n);
+    const auto bright = [](uint16_t b) { return ((b >> 14) & 3) == 1 || ((b >> 14) & 3) == 2 ? int(b & 0x1F) : 0; };
+    frame.faded = bright(n.GPU.MasterBrightnessA) > 0 || bright(n.GPU.MasterBrightnessB) > 0;
+    {
+        const melonDS::GPU2D& b = n.GPU.GPU2D_B;
+        const uint32_t mode = b.DispCnt & 7;
+        if ((mode == 2 || mode == 4 || mode == 5) && (b.DispCnt & 0x400) && !b.BGRotB[0] && !b.BGRotC[0] && b.BGRotA[0] > 0 && b.BGRotA[0] == b.BGRotD[0])
+            frame.map_scale = 256.0f / float(b.BGRotA[0]), frame.map_x = float(b.BGXRef[0]) / 256.0f, frame.map_y = float(b.BGYRef[0]) / 256.0f;
+    }
     frame.dual_3d = dual_3d_.step(n.GPU.ScreenSwap);
     melonDS::FfccDual3D = frame.dual_3d;
     void* top = nullptr;

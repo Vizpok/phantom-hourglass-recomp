@@ -53,7 +53,7 @@ void GlPresenter::console(const Rect& r, int model, int color, uint32_t pressed)
     g_console.body = r, g_console.model = model, g_console.color = color, g_console.pressed = pressed;
     note(r);
 }
-void GlPresenter::sprite(const SpriteRect&, const Rect& r, bool, uint32_t, float) { note(r, "sprite"); }
+void GlPresenter::sprite(const SpriteRect&, const Rect& r, bool, uint32_t, float, float) { note(r, "sprite"); }
 float GlPresenter::rom_text_width(float scale, const std::string& s) const { return 7.0f * scale * float(s.size()); }
 float GlPresenter::rom_text(float x, float y, float scale, const std::string& s, uint32_t) {
     note({x, y, rom_text_width(scale, s), 16.0f * scale}, s);
@@ -227,7 +227,7 @@ void test_pause_place() {
                                     {0, z.h * 0.6f, z.w * 0.3f, z.h * 0.4f}};
         for (const ph::Rect& on : screens) {
             Menu m = paused();
-            m.screen = on;
+            m.screen = m.touch = on;
             MenuState s;
             draw(m, s, z.w, z.h);
             const Menu::PauseGeometry g = m.pause_geometry(z.w, z.h);
@@ -246,6 +246,17 @@ void test_pause_place() {
             if (on.h > 0 && 168 * ds < z.w - 2 * edge) CHECK(g.panel.w >= 160 * ds);
             CHECK(g.panel.h >= 101 * ds || z.w < z.h);
             if (on.w <= 0) CHECK(std::fabs(g.panel.w - g.list.w) < 1);
+            // In the middle of something else (both screens, the big one that is not the touch screen): as wide as its lines; and
+            // the game's own pause, if it shows, darkened where it is.
+            m.touch = {on.x, on.y + on.h / 2, on.w, on.h / 2};
+            if (on.w > 0) CHECK(std::fabs(m.pause_geometry(z.w, z.h).panel.w - g.list.w) < 1);
+            for (const bool veiled : {false, true}) {
+                m.veiled = veiled;
+                draw(m, s, z.w, z.h);
+                bool dark = false;
+                for (const Drawn& d : g_drawn) dark |= d.text.empty() && d.at == m.touch;
+                if (on.w > 0) CHECK(dark == veiled);
+            }
         }
     }
 }
@@ -705,15 +716,15 @@ void test_controls_open() {
     MenuState s;
     // From the pause page, its tabs by the arrows or Tab, into one and out of it; Esc: the pause page; again: the game.
     Menu m = controls_page();
-    for (const int tab : {1, 2, 0}) {
+    for (const int tab : {1, 0}) {
         m.key(SDL_SCANCODE_RIGHT, s);
         CHECK(m.controls.tab == tab && m.controls.on_tabs);
     }
     m.key(SDL_SCANCODE_LEFT, s);
-    CHECK(m.controls.tab == ControlsPage::kDynamic);
+    CHECK(m.controls.tab == ControlsPage::kAdvanced);
     m.key(SDL_SCANCODE_TAB, s);
     CHECK(m.controls.tab == ControlsPage::kSimple);
-    for (int tab = 0; tab < 3; tab++) {
+    for (int tab = 0; tab < ControlsPage::kTabs; tab++) {
         m = controls_page(tab);
         m.key(SDL_SCANCODE_DOWN, s);
         CHECK(!m.controls.on_tabs && m.controls.tab == tab);
@@ -727,7 +738,7 @@ void test_controls_open() {
         CHECK(!m.open);
     }
     // F1 closes it all, as the other pages.
-    m = controls_page(ControlsPage::kDynamic);
+    m = controls_page(ControlsPage::kSimple);
     m.key(SDL_SCANCODE_F1, s);
     CHECK(!m.open);
     CHECK(s.controls == Controls());
@@ -745,17 +756,20 @@ void test_controls_fits() {
     ph::assign(many.controls, Action::Pause, 1, Binding::key(SDL_SCANCODE_CAPSLOCK));
     for (const bool spanish : {false, true})
         for (const auto& z : kSizes)
-            for (int tab = 0; tab < 3; tab++)
+            for (int tab = 0; tab < ControlsPage::kTabs; tab++)
                 for (int model = 0; model < ph::console::kModelCount; model++)
-                    for (const int how : {0, 1, 2}) {
+                    for (const int how : {0, 1, 2, 3, 4, 5}) {  // (from 3: the new way of playing)
                         ph::set_ui_spanish(spanish);
-                        MenuState s = how ? many : MenuState();
+                        MenuState s = how % 3 ? many : MenuState();
+                        const bool direct = how >= 3;
+                        ph::set_direct(s.controls, direct);
+                        if (how > 3) ph::assign(s.controls, Action::Spin, 1, Binding::key(SDL_SCANCODE_SCROLLLOCK));
                         s.ds_model = model;
                         Menu m = controls_page(tab);
-                        m.controls.device = how == 1;
-                        m.controls.on_tabs = how == 0;
-                        m.controls.row = how == 2 ? ControlsPage::lines() - 1 : line_of(Action::Swap);
-                        if (how == 2 && tab == ControlsPage::kDynamic) m.controls.ask(Action::L, -1);
+                        m.controls.on_tabs = how % 3 == 0;
+                        m.controls.row = how % 3 == 2 ? ControlsPage::lines(direct) - 1 : line_of(Action::Swap);
+                        if (how % 3 == 1) m.controls.under = how == 1 ? ControlsPage::kWays : ControlsPage::kRestoreBox;
+                        if (how % 3 == 2 && tab == ControlsPage::kSimple) m.controls.ask(Action::L, -1);
                         draw_at(m, s, z.w, z.h);
                         CHECK(!g_drawn.empty());
                         CHECK((tab == ControlsPage::kAdvanced) || (g_console.model == model && g_console.body.w > 0));
@@ -788,7 +802,7 @@ void test_controls_fits() {
 void test_controls_console() {
     MenuState s;
     s.ds_model = 2, s.frame_color = 5;
-    Menu m = controls_page(ControlsPage::kDynamic);
+    Menu m = controls_page(ControlsPage::kSimple);
     draw_at(m, s, 1920, 1080, 1000, ph::action_bit(Action::A) | ph::action_bit(Action::L) | ph::action_bit(Action::Shout));
     CHECK(g_console.model == 2 && g_console.color == 5);
     CHECK(g_console.pressed == (ph::action_bit(Action::A) | ph::action_bit(Action::L)));
@@ -801,29 +815,43 @@ void test_controls_simple() {
     MenuState s;
     Menu m = controls_page();
     draw_at(m, s, 1920, 1080);
-    for (const char* t : {"X", "Z", "Q", "Enter", "Right Shift", "Backspace", "Tab", "Right click", "Esc", "F1", "F5", "M", "Mouse"}) CHECK(drawn(t));
-    // The device, by its switch or by what was used last; Restore, asked for twice.
+    // Both devices' caps, the DS's and the port's own; nothing of the new way of playing.
+    for (const char* t : {"X", "Z", "Q", "Enter", "Right Shift", "Backspace", "Tab", "Right click", "Esc", "F1", "F5", "M", "LB", "Start", "View", "L3", "R3", "LT",
+                          "Keyboard", "Gamepad", "Movement", "Original", "New", "Restore", "Game", "Screens and microphone"}) CHECK(drawn(t));
+    CHECK(!drawn("Slash") && !drawn("Dynamic"));
+    // Down from the tabs: a button of the DS's; on, under them all, the way of playing, and Restore, asked for twice.
     m.key(SDL_SCANCODE_DOWN, s);
-    m.key(SDL_SCANCODE_RIGHT, s);
-    CHECK(m.controls.device == 1);
-    draw_at(m, s, 1920, 1080);
-    for (const char* t : {"LB", "Menu", "View", "L3", "R3", "LT"}) CHECK(drawn(t));
-    CHECK(!drawn("F5"));
-    m.controls.used(false);  // (the keyboard still: the choice stays)
-    CHECK(m.controls.device == 1);
-    m.controls.used(true), m.controls.used(false);
-    CHECK(m.controls.device == 0);
-    m.controls.used(true);
-    CHECK(m.controls.device == 1);
+    CHECK(!m.controls.on_tabs && m.controls.under == ControlsPage::kButtons && m.controls.button == Action::A);
     s.controls.mic_toggle = true;
     ph::assign(s.controls, Action::A, 0, Binding::key(SDL_SCANCODE_J));
+    for (int i = 0; i < 8 && m.controls.under == ControlsPage::kButtons; i++) m.key(SDL_SCANCODE_DOWN, s);
+    CHECK(m.controls.under == ControlsPage::kWays);
+    CHECK(m.key(SDL_SCANCODE_LEFT, s) == MenuResult::None && !s.controls.direct);  // (it is that)
+    CHECK(m.key(SDL_SCANCODE_RIGHT, s) == MenuResult::Changed && s.controls.direct);
+    draw_at(m, s, 1920, 1080);
+    for (const char* t : {"Slash", "Thrust", "Spin", "Roll", "Action", "Lock on", "Item", "Next item", "Previous", "RB", "RT", "LT", "LB", "What Link does"}) CHECK(drawn(t));
+    CHECK(s.controls[Action::A][0] == Binding::key(SDL_SCANCODE_X));  // (its own keys)
+    CHECK(m.key(SDL_SCANCODE_RETURN, s) == MenuResult::Changed && !s.controls.direct);
+    CHECK(s.controls[Action::A][0] == Binding::key(SDL_SCANCODE_J));
     m.key(SDL_SCANCODE_DOWN, s);
+    CHECK(m.controls.under == ControlsPage::kRestoreBox);
     CHECK(m.key(SDL_SCANCODE_RETURN, s) == MenuResult::None && s.controls != Controls());
     draw_at(m, s, 1920, 1080);
     CHECK(drawn("Sure? Again"));
     m.key(SDL_SCANCODE_UP, s), m.key(SDL_SCANCODE_DOWN, s);
     CHECK(m.key(SDL_SCANCODE_RETURN, s) == MenuResult::None);
     CHECK(m.key(SDL_SCANCODE_RETURN, s) == MenuResult::Changed && s.controls == Controls());
+    m.key(SDL_SCANCODE_UP, s), m.key(SDL_SCANCODE_UP, s);
+    CHECK(m.controls.under == ControlsPage::kButtons);
+    // The port's own: chosen and changed as the buttons are. The pause keeps Esc: another key is its second.
+    m.controls.button = Action::Pause;
+    m.key(SDL_SCANCODE_RETURN, s);
+    CHECK(m.key(SDL_SCANCODE_KP_9, s) == MenuResult::Changed && s.controls[Action::Pause][0] == Binding::key(SDL_SCANCODE_ESCAPE) &&
+          s.controls[Action::Pause][1] == Binding::key(SDL_SCANCODE_KP_9));
+    m.controls.button = Action::Swap;
+    m.key(SDL_SCANCODE_RETURN, s);
+    CHECK(m.capture(Binding::pad(SDL_GAMEPAD_BUTTON_MISC1), s) == MenuResult::Changed && s.controls[Action::Swap][2] == Binding::pad(SDL_GAMEPAD_BUTTON_MISC1));
+    s.controls = Controls();
     // By the mouse.
     for (const auto& z : kSizes) {
         m = controls_page();
@@ -833,14 +861,15 @@ void test_controls_simple() {
             const ph::Rect r = where(t);
             return m.click(r.x + r.w / 2, r.y + r.h / 2, z.w, z.h, 1, s);
         };
-        click("Gamepad");
-        CHECK(m.controls.device == 1);
+        CHECK(click("New") == MenuResult::Changed && s.controls.direct && click("New") == MenuResult::None);
+        draw_at(m, s, z.w, z.h);
+        CHECK(click("Original") == MenuResult::Changed && !s.controls.direct);
         draw_at(m, s, z.w, z.h);
         CHECK(click("Restore") == MenuResult::None);
         CHECK(click("Restore") == MenuResult::Changed && s.controls == Controls());
-        for (const int tab : {1, 2, 0}) {
+        for (const int tab : {1, 0}) {
             draw_at(m, s, z.w, z.h);
-            click(tab == 1 ? "Advanced" : tab == 2 ? "Dynamic" : "Simple");
+            click(tab == 1 ? "Advanced" : "Simple");
             CHECK(m.controls.tab == tab);
         }
     }
@@ -920,14 +949,14 @@ void test_controls_capture() {
     CHECK(m.key(SDL_SCANCODE_RETURN, s) == MenuResult::None && !m.capturing());
     draw_at(m, s, 1920, 1080, 12000);
     CHECK(drawn("Esc is always the pause"));
+    // (with a gamepad: Start, held, is a way in: the pause's own may go; not both)
     m.controls.col = 2;
-    CHECK(m.key(SDL_SCANCODE_DELETE, s) == MenuResult::None && s.controls[Action::Pause][2]);  // (Guide alone is not enough)
+    CHECK(m.key(SDL_SCANCODE_DELETE, s) == MenuResult::Changed && !s.controls[Action::Pause][2]);
+    m.controls.row = line_of(Action::Start);
+    CHECK(m.key(SDL_SCANCODE_DELETE, s) == MenuResult::None && s.controls[Action::Start][2]);
     draw_at(m, s, 1920, 1080, 12000);
     CHECK(drawn("The pause needs a button"));
-    m.controls.col = 3;
-    CHECK(m.key(SDL_SCANCODE_DELETE, s) == MenuResult::Changed && !s.controls[Action::Pause][3]);
-    m.controls.col = 2;
-    CHECK(m.key(SDL_SCANCODE_DELETE, s) == MenuResult::None && s.controls[Action::Pause][2]);
+    m.controls.row = line_of(Action::Pause);
     // Left in the middle of it: nothing waits.
     m.controls.row = line_of(Action::X);
     m.key(SDL_SCANCODE_RETURN, s);
@@ -950,7 +979,7 @@ void test_controls_list() {
             m.key(SDL_SCANCODE_DOWN, s);
             if (m.controls.row == last) break;
         }
-        CHECK(lines == ph::kActionCount + 8 && last == ControlsPage::lines() - 1);
+        CHECK(lines == ph::kActionCount - ph::kDirectActions + 10 && last == ControlsPage::lines() - 1);
         for (int i = 0; i < lines; i++) m.key(SDL_SCANCODE_UP, s);
         CHECK(m.controls.on_tabs && m.controls.row == 1);
         m.key(SDL_SCANCODE_DOWN, s);
@@ -959,6 +988,127 @@ void test_controls_list() {
         for (int i = 0; i < 20; i++) m.key(SDL_SCANCODE_PAGEUP, s);
         CHECK(m.controls.row == 1 && !m.controls.on_tabs);
     }
+}
+
+// The new way of playing in the list: its own lines; changed there, the same line stays chosen.
+void test_controls_direct() {
+    MenuState s;
+    Menu m = controls_page(ControlsPage::kAdvanced);
+    m.controls.on_tabs = false;
+    m.controls.row = help_line(ControlsPage::kMovement);
+    draw_at(m, s, 1920, 1080);
+    CHECK(drawn("Movement") && drawn("Move with WASD"));
+    CHECK(m.key(SDL_SCANCODE_RIGHT, s) == MenuResult::Changed && s.controls.direct);
+    const auto line = [&](int i) { return ControlsPage::line(i, true); };
+    CHECK(line(m.controls.row).kind == ControlsPage::Line::Help && line(m.controls.row).what == ControlsPage::kMovement);
+    draw_at(m, s, 1920, 1080);
+    CHECK(drawn("Movement") && !drawn("Move with WASD"));
+    int moves = 0;
+    for (int i = 0; i < ControlsPage::lines(true); i++) moves += line(i).kind == ControlsPage::Line::Act && line(i).what >= ph::kFirstMove;
+    CHECK(moves == ph::kDirectActions - 1 + 2);  // (the jump is the thrust's; the items, turned to)
+    for (int i = 0; i < ControlsPage::lines(); i++)
+        CHECK(ControlsPage::line(i).kind != ControlsPage::Line::Act || ControlsPage::line(i).what < ph::kFirstMove ||
+              ControlsPage::line(i).what >= int(Action::NextItem));
+    // How fast he aims, of five.
+    m.controls.row--;
+    while (line(m.controls.row).what != ControlsPage::kAimSpeed || line(m.controls.row).kind != ControlsPage::Line::Help) m.controls.row++;
+    draw_at(m, s, 1920, 1080);
+    for (const char* t : {"Aiming speed", "Slowest", "Slow", "Fast", "Fastest"}) CHECK(drawn(t));
+    CHECK(m.key(SDL_SCANCODE_LEFT, s) == MenuResult::Changed && s.controls.aim_speed == 1);
+    CHECK(m.key(SDL_SCANCODE_LEFT, s) == MenuResult::Changed && m.key(SDL_SCANCODE_LEFT, s) == MenuResult::Changed && s.controls.aim_speed == 4);
+    {
+        const ph::Rect r = where("Slow");
+        CHECK(m.click(r.x + r.w / 2, r.y + r.h / 2, 1920, 1080, 1, s) == MenuResult::Changed && s.controls.aim_speed == 1);
+    }
+    // A key for a move; the left stick is Link's.
+    m.controls.row = 6, m.controls.col = 0;
+    CHECK(line(6).what == int(Action::Slash));
+    m.key(SDL_SCANCODE_RETURN, s);
+    CHECK(m.key(SDL_SCANCODE_V, s) == MenuResult::Changed && s.controls[Action::Slash][0] == Binding::key(SDL_SCANCODE_V));
+    m.controls.col = 2;
+    m.key(SDL_SCANCODE_RETURN, s);
+    CHECK(m.capture(Binding::axis(SDL_GAMEPAD_AXIS_LEFTX, true), s) == MenuResult::None);
+    // Back to the game's own from a line it has not: somewhere it has.
+    ph::set_direct(s.controls, false);
+    m.controls.row = ControlsPage::lines(true) - 1;
+    draw_at(m, s, 1920, 1080);
+    m.key(SDL_SCANCODE_UP, s);
+    CHECK(m.controls.row >= 1 && m.controls.row < ControlsPage::lines());
+    CHECK(!s.controls[Action::Slash][0] && s.controls.other[size_t(Action::Slash)][0] == Binding::key(SDL_SCANCODE_V));
+}
+
+// The dynamic page with the new way of playing: what Link does beside the lid, chosen and changed as the DS's buttons are.
+void test_controls_dynamic_direct() {
+    MenuState s;
+    Menu m = controls_page(ControlsPage::kSimple);
+    m.controls.on_tabs = false;
+    draw_at(m, s, 1920, 1080);
+    CHECK(!drawn("Slash") && drawn("Movement") && drawn("New") && drawn("Stack"));
+    // Chosen there by the mouse; by the keys, under the buttons.
+    {
+        const ph::Rect r = where("New");
+        CHECK(m.click(r.x + r.w / 2, r.y + r.h / 2, 1920, 1080, 1, s) == MenuResult::Changed && s.controls.direct);
+    }
+    draw_at(m, s, 1920, 1080);
+    for (const char* t : {"What Link does", "Slash", "Thrust", "Spin", "Roll", "Action", "Lock on", "Item", "Next item", "Previous", "Swap", "Shout", "Blow"}) CHECK(drawn(t));
+    m.controls.button = Action::Select, m.controls.under = ControlsPage::kButtons;
+    for (int i = 0; i < 6 && m.controls.under == ControlsPage::kButtons; i++) m.key(SDL_SCANCODE_DOWN, s);
+    CHECK(m.controls.under == ControlsPage::kWays);
+    CHECK(m.key(SDL_SCANCODE_LEFT, s) == MenuResult::Changed && !s.controls.direct);
+    CHECK(m.key(SDL_SCANCODE_RETURN, s) == MenuResult::Changed && s.controls.direct);
+    m.key(SDL_SCANCODE_UP, s);
+    CHECK(m.controls.under == ControlsPage::kButtons);
+    // Up from the buttons, into the lists; over them, the tabs. All of them are reached, and back.
+    for (const Action from : {Action::L, Action::R}) {
+        m.controls.button = from, m.controls.on_tabs = false;
+        std::vector<Action> seen;
+        for (int i = 0; i < 30 && !m.controls.on_tabs; i++) {
+            m.key(SDL_SCANCODE_UP, s);
+            if (int(m.controls.button) >= ph::kDsButtons) seen.push_back(m.controls.button);
+        }
+        CHECK(m.controls.on_tabs && seen.size() >= 6);
+        CHECK(std::find(seen.begin(), seen.end(), from == Action::L ? Action::Slash : Action::Item) != seen.end());
+    }
+    m.controls.on_tabs = false, m.controls.button = Action::Slash;
+    m.key(SDL_SCANCODE_RIGHT, s);
+    CHECK(m.controls.button == Action::Item);
+    m.key(SDL_SCANCODE_LEFT, s);
+    CHECK(m.controls.button == Action::Slash);
+    for (int i = 0; i < 5; i++) m.key(SDL_SCANCODE_DOWN, s);
+    CHECK(m.controls.button == Action::Lock);
+    m.key(SDL_SCANCODE_DOWN, s);
+    CHECK(m.controls.button == Action::L);
+    // Changed: by Enter and a key; by a button; by the mouse, twice on it. Erased.
+    m.controls.button = Action::Thrust;
+    CHECK(m.key(SDL_SCANCODE_RETURN, s) == MenuResult::None && m.capturing());
+    draw_at(m, s, 1920, 1080);
+    CHECK(drawn("Press... 5"));
+    CHECK(m.key(SDL_SCANCODE_V, s) == MenuResult::Changed && s.controls[Action::Thrust][0] == Binding::key(SDL_SCANCODE_V));
+    m.key(SDL_SCANCODE_RETURN, s);
+    CHECK(m.capture(Binding::pad(SDL_GAMEPAD_BUTTON_WEST), s) == MenuResult::Changed && s.controls[Action::Thrust][2] == Binding::pad(SDL_GAMEPAD_BUTTON_WEST));
+    CHECK(!s.controls[Action::Slash][2]);  // (it was its)
+    for (const auto& z : kSizes) {
+        draw_at(m, s, z.w, z.h);
+        const ph::Rect r = where("Spin");
+        m.hover(r.x + r.w / 2, r.y + r.h / 2, z.w, z.h, &s);
+        CHECK(m.controls.button == Action::Spin && !m.controls.on_tabs);
+        CHECK(m.click(r.x + r.w / 2, r.y + r.h / 2, z.w, z.h, 1, s) == MenuResult::None && m.capturing());
+        CHECK(m.key(SDL_SCANCODE_ESCAPE, s) == MenuResult::None && !m.capturing());
+        m.controls.button = Action::A;
+    }
+    m.controls.button = Action::Roll;
+    CHECK(m.key(SDL_SCANCODE_DELETE, s) == MenuResult::Changed && !s.controls[Action::Roll][0]);
+    // A key that does one of them: that one is chosen.
+    m.controls.button = Action::A;
+    m.key(SDL_SCANCODE_J, s);
+    CHECK(m.controls.button == Action::Slash);
+    // Back to the game's own: the lists go, and what was chosen of them.
+    ph::set_direct(s.controls, false);
+    m.key(SDL_SCANCODE_TAB, s), m.controls.tab = ControlsPage::kSimple;
+    m.hover(1, 1, 1920, 1080, &s);
+    CHECK(int(m.controls.button) < ph::kDsButtons);
+    draw_at(m, s, 1920, 1080);
+    CHECK(!drawn("Slash"));
 }
 
 void test_controls_mouse() {
@@ -1029,7 +1179,7 @@ void test_controls_dynamic() {
         for (int model = 0; model < ph::console::kModelCount; model++) {
             MenuState s;
             s.ds_model = model;
-            Menu m = controls_page(ControlsPage::kDynamic);
+            Menu m = controls_page(ControlsPage::kSimple);
             draw_at(m, s, z.w, z.h);
             const ph::Rect body = g_console.body;
             const float k = body.w / ph::console::kModels[model].w;
@@ -1058,16 +1208,17 @@ void test_controls_dynamic() {
             std::vector<bool> seen(size_t(ph::kDsButtons), false);
             for (int from = 0; from < ph::kDsButtons; from++)
                 for (const SDL_Scancode way : {SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT}) {
-                    m.controls.button = Action(from), m.controls.on_tabs = false;
+                    m.controls.button = Action(from), m.controls.on_tabs = false, m.controls.under = ControlsPage::kButtons;
                     m.key(way, s);
-                    if (m.controls.button != Action(from)) seen[size_t(m.controls.button)] = true;
+                    if (m.controls.button != Action(from) && int(m.controls.button) < ph::kDsButtons) seen[size_t(m.controls.button)] = true;
                 }
             for (const bool b : seen) CHECK(b);
+            m.controls.under = ControlsPage::kButtons;
             // A key that is one of them shows which; one that is the menu's does not.
             m.controls.on_tabs = true;
             m.key(SDL_SCANCODE_KP_2, s);
             CHECK(m.controls.button == Action::B && !m.controls.on_tabs);
-            m.controls.show(Action::Shout);
+            m.controls.show(Action::Fps);
             CHECK(m.controls.button == Action::B);
             // Delete: its key; with a gamepad in hand, the gamepad's.
             m.controls.button = Action::Y;
@@ -1093,7 +1244,7 @@ void test_controls_gamepad() {
         CHECK(m.pad_key(SDL_GAMEPAD_BUTTON_DPAD_UP) == SDL_SCANCODE_UP);
     }
     m.by_letter = false, m.page = ph::kPageControls;
-    m.controls.tab = ControlsPage::kDynamic;
+    m.controls.tab = ControlsPage::kSimple;
     CHECK(m.pad_key(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) == SDL_SCANCODE_UNKNOWN && m.pad_key(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) == SDL_SCANCODE_UNKNOWN);
     m.controls.show(Action::R);
     CHECK(m.controls.button == Action::R && !m.controls.on_tabs);
@@ -1101,7 +1252,7 @@ void test_controls_gamepad() {
     CHECK(m.pad_key(SDL_GAMEPAD_BUTTON_WEST) == SDL_SCANCODE_S);
     // The names on its buttons.
     const struct { ph::PadStyle style; const char *east, *start, *trigger; } styles[] = {
-        {ph::PadStyle::PlayStation, "Circle", "Options", "L2"}, {ph::PadStyle::Nintendo, "A", "+", "ZL"}, {ph::PadStyle::Xbox, "B", "Menu", "LT"}};
+        {ph::PadStyle::PlayStation, "Circle", "Options", "L2"}, {ph::PadStyle::Nintendo, "A", "+", "ZL"}, {ph::PadStyle::Xbox, "B", "Start", "LT"}};
     for (const auto& y : styles) {
         ph::set_pad_style(y.style);
         CHECK(ph::binding_name(Binding::pad(SDL_GAMEPAD_BUTTON_EAST)) == y.east);
@@ -1210,6 +1361,8 @@ int main() {
     test_controls_simple();
     test_controls_capture();
     test_controls_list();
+    test_controls_direct();
+    test_controls_dynamic_direct();
     test_controls_mouse();
     test_controls_dynamic();
     test_controls_gamepad();

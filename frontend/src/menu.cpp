@@ -476,7 +476,8 @@ Menu::PauseGeometry Menu::pause_geometry(float win_w, float win_h) const {
     // Over the game's own pause, whose two buttons (158 of the DS's pixels wide, in the middle of the touch screen) do
     // nothing while the game is held: as wide as covers them, whole in the window.
     constexpr float kCover = 168.0f / 192.0f;
-    const float w = std::min(std::max(list, screen.h * kCover), std::max(list, win_w - 2 * m)), h = head + row * kPauseItems + foot;
+    const bool over = touch.w > 0 && touch == screen;
+    const float w = std::min(std::max(list, over ? touch.h * kCover : 0.0f), std::max(list, win_w - 2 * m)), h = head + row * kPauseItems + foot;
     const float cx = screen.w > 0 ? screen.x + screen.w / 2 : win_w / 2, cy = screen.h > 0 ? screen.y + screen.h / 2 : win_h / 2;
     g.panel = {std::max(std::min(m, (win_w - w) / 2), std::min(cx - w / 2, win_w - w - m)),
                std::max(std::min(m, (win_h - h) / 2), std::min(cy - h / 2, win_h - h - m)), w, h};
@@ -599,6 +600,7 @@ void Menu::draw_pause(GlPresenter& gl, const MenuState& s, float win_w, float wi
     const Rect& p = g.list;
     const float u = g.u, cx = p.x + p.w / 2;
     gl.fill({0, 0, win_w, win_h}, 0x8C040A18);
+    if (veiled && touch.w > 0 && !(touch == screen)) gl.fill(touch, 0xE0050C1C);  // (the game's own buttons, not to be read as these)
     gl.soft_shadow(g.panel, 36.0f * u, 0xC8000000);
     gl.fill(g.panel, 0xF8000000u | (kPanel & 0xFFFFFFu));
     gl.compass(cx, p.y + p.h * 0.5f, 170.0f * u, 0x16000000u | (kGoldLine & 0xFFFFFFu), kGoldDeep);

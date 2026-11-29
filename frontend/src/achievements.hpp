@@ -98,6 +98,7 @@ public:
         uint32_t sand_frames = 0;  // the Phantom Hourglass's sand (90000 = 25:00)
         uint32_t sand_left = 0;    // what is left of it (in the temple; else all of it)
         int8_t treasure[8]{};      // each treasure type's count
+        uint16_t rupees = 0;
         uint8_t gems[3]{};         // courage, power and wisdom gems, of 20 each
     };
     Progress progress() const {

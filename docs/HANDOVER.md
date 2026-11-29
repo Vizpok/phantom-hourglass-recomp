@@ -50,7 +50,7 @@ A native port of *The Legend of Zelda: Phantom Hourglass* (Nintendo DS, USA, gam
 - `frontend/`: the program. `main.cpp` (SDL3 window, input, game thread, save files, settings.ini, Continue/resume,
   menus wiring), `gl_present.cpp` (draws the runtime's GL texture; desktop GL 4.3/3.3 or GLES 3.2 on the phone),
   `menu.cpp` (PC: the Esc pause page, the F1 side pages), `controls.hpp` (what each key, mouse button and gamepad button does: the actions' table, its defaults, `controls.ini`, conflicts; no SDL calls), `controls_page.cpp` (the menu's Controls page: Simple, Advanced, Dynamic), `console_buttons.hpp` (where the drawn consoles' buttons are, for that page), `stylus.hpp` (a touch stays on the touch screen; the mouse kept there), `game_pause.hpp` (the game's own pause opens and closes with the menu: the game is let run for the frames it takes, with Start held and not latched -- `pressed` waits for the game to read it, however late, and opened it again), `sand_glass.hpp` (the showcase's hourglass: the glass of the game's picture filled grain by grain, above what is left and below what is gone), `autosave.hpp` (when the program saves by itself: so much of play, at a moment with the HUD; the state is taken on the game's thread, 4 ms, and packed and written on another, `auto-1` the newest), `hd_layout.hpp` (where the HD text's letters go: a word begins where the game's does), `tr.hpp` (English or Spanish), `achievements_es.hpp`, `layout.hpp` (screen placement, touch mapping, widescreen, the console's places), `console_shader.hpp` (the consoles drawn round both screens), `frame_colors.hpp`, `ph_hooks.cpp` (PH hooks),
-  `ph_stick.cpp` (analog stick), `gles_compat.cpp` (desktop-GL calls emulated on GLES, function loading),
+  `ph_stick.cpp` (analog stick), `ph_direct.cpp` (the new controls: hooks on what the game asks its stylus; `direct_rules.hpp` and `direct_touch.hpp`, what of them needs no game), `gles_compat.cpp` (desktop-GL calls emulated on GLES, function loading),
   `android_bridge.cpp` (JNI for the Android app).
 - `android/`: Gradle app `com.phrecomp.ph`. `LauncherActivity` (start screen: ROM/save import, Continue, Play),
   `GameActivity` (SDLActivity in process `:game`; quitting ends the process), `DsPad` (on-screen controls),
@@ -152,6 +152,7 @@ Continue button was added the same day (`58e9fd9c`); not part of this repository
 | What | Address | Where used |
 |---|---|---|
 | `gPlayerControl` (PlayerControl*) | `0x027E0FB8` (DTCM) | `ph_stick.cpp`: touch X/Y `+0x10/+0x14`, `mTouchDist` `+0x58` (q20, 4096 = 1 px), `mTouchAngle` `+0x6A` (s16), `mUnk_7c` `+0x7C` (stylus moves Link now) |
+| `gPlayerPos`, `gPlayerAngle`, `gActorManager`, `gPlayerLink`, `gItemManager`, `gMapManager` | `0x027E0F94`, `0FAC`, `0FE4`, `0FC8`, `0FB4`, `0E60` | `ph_direct.cpp`. An Actor: reference `+0x08`, position `+0x48`, drawn `+0xA4`, alive `+0x118`, what Link does with it `+0x12C` (2 an enemy, 3 drag, 4 lift, 5 talk). Both releases |
 | `G3i_PerspectiveW_` | main `0x02005BFC` (ARM) | `hooks.txt` before-hook `ph_perspective_aspect`: r2 = aspect (0x1555 = 4:3) |
 | `OS_SaveContext` / `OS_LoadContext` / `OS_InitContext` | `0x0200DD04` / `0x0200DD50` / `0x0200DC98` | threads on fibers |
 | `OS_IrqHandler` | ITCM `0x01FFA48C` | IRQ dispatch |
@@ -271,9 +272,45 @@ texture filtering over to Compute; make Compute the default where it is availabl
 - Keys and gamepad buttons go through `ph::Controls` (`controls.hpp`): a new one is an `Action` with its id, its
   default, its names (`controls_page.cpp`) and what it does (`main.cpp`: `press`, or held: `live`). `test_controls` holds
   the defaults to what they always did. The menu's own keys are fixed (`Menu::uses`, `menu_key_for`), Esc is always the
-  pause, and the pause always keeps a gamepad button. Scripts: `bind a.keys=j`, and for a picture of the page
+  pause, and the pause always keeps a gamepad button. Scripts: `bind a.keys=j` (`new.a.keys`: the new way's; `movement=new`), and for a picture of the page
   `menu controls simple|advanced|dynamic[-pad][-ask] LINE REDRAWS f.png`.
 - Settings live in `settings.ini`, the changed controls in `controls.ini` (PC data dir) and Android SharedPreferences
   `ph_pad` (renderer `gpu`/`compute`, `scale`, `wide`, `textures`, `fixes`, `stick`, layout keys);
   `GameActivity.getArguments()` turns the prefs into
   command-line options.
+
+
+## The new controls (PC, `ph_direct.cpp`)
+
+The game never looks at its stylus but through `PlayerControl`, so the hooks answer its questions from buttons and the game does the
+rest: `GetTouchAngle` and `func_ov00_020b034c` (which way, how fast: all his movement), `func_ov00_020b0b0c` (the attack drawn: 1 and 2 a
+side slash, 3 a thrust, 5 and 6 a spin), `func_ov00_020b12d0` (a roll), `func_ov00_020af778` (what was tapped: Act and Target choose an
+actor or a map object before Link and send him there, as a tap would), `func_ov00_020b049c`/`020b05e8` (throw, put down), and
+`CheckNotTouching`/`func_ov00_020b0778` (what is grabbed, held and pushed). `func_ov00_020af538`, its update, says where Link is on the
+screen (the game's own projection, called from the hook). What stays a stylus: the item (`ItemAim`: L held, the stylus slid out from Link,
+kept till the game has put the item away), a talk (a tap at the top; the game's buttons do not go on with it) and the pointer, which is only where the game waits for a stylus
+(`Pointer::In::asked`): a screen other than the field's (`0x027E077C`, the screen's mode: 1 the field, 4 the map, 17 the sea chart, 26 a
+shop's counter, 0 the files), the game's pause (`Frame::veiled`), or a talk's choices (`MessageManager` `0x027E0C68`: its balloon at
+`+0x28`, there while its s16 `+0x15C` > 0; the page's choices, s16 `+0x16E` of what its `+0x164` points at); never while a screen fades
+(`Frame::faded`, the master brightness). In the field, without orders, only the right stick, meant (half a second). Hooks are in
+the game module: one built before them has none, and the old stick is used (`direct::hooked`). `PH_DIRECT_LOG=1` logs it.
+Tests: `test_controls`; scripts with `--new-controls`: `<frame> stick x,y [frames]`, `rstick`, `do slash|thrust|spin|target|roll|act|item [frames]`.
+Also: `IsTouchingFast` (what holds Link: `Rub`, either stick or any button), `LinkStateInteract::vfunc_20` (Roll's button puts down what is
+carried: its step 5), `ItemManager::SetEquippedItem` called from the frame's hook (the items turned to, as the bar does it, in either way
+of playing), and `PlayerLink::func_ov014_0213f37c`, after his update: locked on, the angle he is drawn with and the shield has is the
+target's, and the one he walks with comes back before the next. `auto_settle.hpp`: when the automatic layout changes (a fifth of a second;
+slower while the picture flashes). `start_hold.hpp`: Start held.
+A bomb (`ItemAim`'s `Kept`): its button stays held; `ov055`'s state asks `020b05e8` (put down) and `020b049c` (thrown) and walks by the
+stick's speed, and wants a tap, not a stylus that stays down. At sea there is no Link on foot: what the game's own functions ask him (`0x027E0FCC`, its
+table `+0x74`, `+0x78`) is a call to nothing there, which ends the program; `g.at_sea` (`func_ov000_02078b40` is 2) and `on_foot` keep all that
+is of the ground away from the ship. `turn_view`: the ship's camera (`0x027E0F64` `+4`: pitch and yaw `+0x224`, its
+goals 4 on; the view's matrix `+0x1C`). The chart's pen: the HUD's part `+0x2C` (in `0x027E103C`), at `+0x30`, drawing while its byte
+`+0x58` is 1. Turning items: the item bar's (`+0x28`) byte `+0x14E` off, or its big picture is the old one's. The lid on the screen: `lid_frame`, `draw_lid` (main.cpp): screen mode 55 (a wall) and then 4 (one of the chart's seas); scripts: `lid`.
+The microphone: `ph_mic_breath` and `ph_mic_loud` (ph_hooks.cpp) tell the game's two meters (a shout is from 3000 or 6000 on; the noise
+made for it was at 2945); a press lasts `kBreath` frames; scripts: `blow` (a shout), `puff`. What shakes off enemies asks `IsTouchingFast`
+(`ph_direct_rub`) or `CheckTouchFast` (`ph_direct_fast`). A map object's kind (`+0x12`) 4 is a chest, its state (`+8`) 3 shut, 8 open,
+0 not there yet (`look_for_chests`); the top screen's map may be grown: `Frame::map_scale`. Compute renderer: more than 65535 work groups of
+one material (the hourglass's rays, 4x and 8x) went undrawn, as static; now in rows (`third_party/CMakeLists.txt`). `cameras.hpp`: the two cameras
+(`0x027E0F64` `+4`, `+8`) look from one place (one tall picture) or two (`AutoView::Split`).
+`tutorial.hpp` (what is told, when, once a device: settings' `tutorial_keys`/`tutorial_pad`; `--tutorial keys|pad` in a scripted run) and
+`hints.cpp` (the balloon, pixel by pixel as the game's dialogue; the plaque, the game's pause button without its word). The stylus drawn is the game's `scratchPen` (`rom_sprites.cpp` halves it).

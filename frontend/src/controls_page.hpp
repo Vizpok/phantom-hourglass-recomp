@@ -1,7 +1,7 @@
-// The menu's Controls page (PC), over the whole window, with three tabs: Simple, the DS with the key of each of its
-// buttons round it and the port's own beside it; Advanced, every action's keys and gamepad buttons, to change, and the
-// helps (WASD, hold or toggle, the sticks' dead zone); Dynamic, the DS itself: choose a button of it and press what
-// should do it, and what is pressed pushes its buttons in. (controls.hpp: what does what.)
+// The menu's Controls page (PC), over the whole window, with two tabs: Simple, the DS itself with the key of each of its
+// buttons round it, and two lists beside its lid (what Link does, with the new way of playing; the port's own things) --
+// choose one and press what should do it, and what is pressed pushes its buttons in --; Advanced, every action's keys and
+// gamepad buttons, to change, and the helps (WASD, hold or toggle, the sticks' dead zone). (controls.hpp: what does what.)
 #pragma once
 
 #include <SDL3/SDL.h>
@@ -35,21 +35,25 @@ std::string binding_name(const Binding& b);
 // What an action's first key is called, for a line of text ("": it has none, or one only a picture says).
 std::string key_of(const Controls& c, Action a);
 
+// A key's cap as the page draws it, for a line of words elsewhere (hints.hpp): how wide, and drawn, from x, about cy.
+float cap_width(const GlPresenter& gl, float scale, const std::string& name);
+void draw_cap(GlPresenter& gl, float x, float cy, float scale, const std::string& name, const Binding& b, bool lit);
+
 class ControlsPage {
 public:
-    enum Tab { kSimple, kAdvanced, kDynamic, kTabs };
+    enum Tab { kSimple, kAdvanced, kTabs };
+    enum Under { kButtons, kWays, kRestoreBox };  // (the simple page: what of it the arrows are in)
     enum class Result { None, Changed, Back };
 
     int tab = kSimple;
     bool on_tabs = true;       // the arrows choose the tab (else what is in it)
-    int device = 0;            // what the simple page shows: 0 the keyboard, 1 a gamepad
-    int simple_item = 0;       // its chosen thing: 0 the device, 1 Restore
     int row = 1, col = 0;      // the advanced page's: its line (of the whole list), the cell in it
-    Action button = Action::A; // the dynamic page's button
+    Action button = Action::A; // the simple page's button (or a line of its lists)
+    Under under = kButtons;    // or under them, the way of playing; Restore
 
     void open();
     void close() { asked_ = Action::None, restore_armed_ = false, note_until_ = 0; }
-    // The player used the keyboard, or a gamepad: the simple page shows that one.
+    // The player used the keyboard, or a gamepad.
     void used(bool pad);
     bool pad_used() const { return last_device_ == 1; }  // (what was used last)
     // Asking for a key for an action: what is pressed next is it. (slot -1: the key or the gamepad's first one.)
@@ -65,10 +69,10 @@ public:
     // The time (milliseconds): what was asked for is not waited for any longer. True if something changed.
     bool tick(uint64_t now);
     void draw(GlPresenter& gl, const MenuState& s, float win_w, float win_h, const MenuArt& art) const;
-    // A gamepad's button as a key of the menu's here. (The dynamic page leaves it the shoulders: they are to be seen.)
+    // A gamepad's button as a key of the menu's here. (The simple page leaves it the shoulders: they are to be seen.)
     // (`by_letter`: what is written on an Xbox gamepad's is what it does: A chooses, B goes back)
     SDL_Scancode pad_key(int gamepad_button, bool by_letter) const;
-    // The dynamic page: a button of the DS's was pressed, by a key the menu has no use for: that one is chosen.
+    // The simple page: a button of the DS's was pressed, by a key the menu has no use for: that one is chosen.
     void show(Action a);
 
     static constexpr uint64_t kAskMs = 5000, kNoteMs = 4000;
@@ -77,12 +81,13 @@ public:
         enum Kind : uint8_t { Head, Act, Help } kind;
         int8_t what;  // the group, the Action, the help
     };
-    enum Help { kWasd, kLetters, kStick, kDeadZone, kMic, kFastForward, kMouse, kRestore };
-    static int lines();
-    static Line line(int i);
+    enum Help { kMovement, kWasd, kLetters, kStick, kDeadZone, kAimSpeed, kMic, kFastForward, kMouse, kTutorial, kRestore };
+    // (of the way of playing chosen: each has its own)
+    static int lines(bool direct = false);
+    static Line line(int i, bool direct = false);
 
 private:
-    enum class Note : uint8_t { TakenFrom, PauseNeeds, Reserved, StickMoves, Restored };
+    enum class Note : uint8_t { TakenFrom, PauseNeeds, Reserved, StickMoves, Restored, Tutorial };
     struct Frame {  // what every tab shares
         float u = 1;                             // the design's pixel (1600 x 900)
         float text = 2, tab_text = 2, title = 3;  // the letters' scales
@@ -114,10 +119,25 @@ private:
     static Ds ds(const Frame& f, const MenuState& s);
     List list(const Frame& f) const;
     Rect line_at(const Frame& f, const List& l, int i) const;
-    static std::array<Rect, 3> help_chips(const Frame& f, const List& l, const Rect& line, int count);
+    // The two ways of playing, on the DS's bottom screen.
+    static std::array<Rect, 2> ways(const Frame& f, const Rect& screen);
+    // The simple page's lists beside the lid: six lines each, the left one's first; each way of playing has its own.
+    static constexpr int kMoveLines = 12;
+    static Action move_line(int i, bool direct);
+    static int move_line_of(Action a, bool direct);  // (-1: none of them)
+    struct MoveLists {
+        float pitch = 1, scale = 1;
+        std::array<Rect, 2> panels{};
+        std::array<Rect, size_t(kMoveLines)> lines{};
+    };
+    static MoveLists move_lists(const Frame& f, const Ds& d);
+    Result choose_way(bool direct, MenuState& s);
+    void heard(const MenuState& s);  // (which way is chosen: the list is its)
+    static constexpr int kMostChoices = 5;
+    static std::array<Rect, size_t(kMostChoices)> help_chips(const Frame& f, const List& l, const Rect& line, int count);
     struct Choices {
         std::string label;
-        std::array<std::string, 3> names;
+        std::array<std::string, size_t(kMostChoices)> names;
         int count = 0, chosen = 0;
     };
     Choices help(int what, const MenuState& s) const;
@@ -130,9 +150,9 @@ private:
 
     void draw_simple(GlPresenter& gl, const Frame& f, const MenuState& s, const MenuArt& art) const;
     void draw_advanced(GlPresenter& gl, const Frame& f, const MenuState& s, const MenuArt& art) const;
-    void draw_dynamic(GlPresenter& gl, const Frame& f, const MenuState& s, const MenuArt& art) const;
     void draw_ds(GlPresenter& gl, const Frame& f, const Ds& d, ActionSet held, Action chosen, const MenuArt& art) const;
 
+    mutable bool direct_ = false;  // the new way of playing is chosen (as last heard)
     Action asked_ = Action::None;
     int asked_slot_ = -1;
     uint64_t now_ = 0, asked_until_ = 0;

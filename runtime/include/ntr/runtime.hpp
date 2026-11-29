@@ -94,6 +94,11 @@ struct Frame {
     bool dual_3d = false;
     // Engine A's screen is covered by one 64 x 64 sprite, twelve times: the pattern behind Phantom Hourglass's own pause.
     bool veiled = false;
+    // A screen is fading, or faded, to black or white (its master brightness), or both are off.
+    bool faded = false;
+    // Engine B's picture that turns and grows (its BG2, in a mode with one): how big it shows (1: as it is; 0: there is none,
+    // or it is turned), and which of its pixels is at the screen's left top.
+    float map_scale = 0, map_x = 0, map_y = 0;
     HudMove hud_move[32]{};
     // Measurements of the emulation up to this frame (testing, see docs/TESTING.md).
     double emu_ms = 0;               // host time spent emulating this frame (not the frontend's pacing or presenting)

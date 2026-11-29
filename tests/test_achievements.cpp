@@ -12,6 +12,7 @@
 #include "achievements.hpp"
 #include "gl_present.hpp"
 #include "ntr/runtime.hpp"
+#include "tr.hpp"
 
 #define CHECK(cond)                                                              \
     do {                                                                         \
@@ -39,6 +40,7 @@ public:
     void touch(int, int) override {}
     void release_touch() override {}
     void set_video(const ntr::VideoSettings&) override {}
+    void set_hud_inside(bool) override {}
     ntr::VideoSettings video() const override { return {}; }
     void set_fast_cart(bool) override {}
     void set_cpu_speed(int) override {}
@@ -264,6 +266,28 @@ int main() {
     t += 16; ach.tick(rt, t);
     CHECK(is_unlocked(ach, "defender_of_the_seas"));
     CHECK(is_unlocked(ach, "a_wish_for_freedom"));
+
+    // In Spanish: every one, in letters the menu's font has, whole on the page and in the notice.
+    const auto english = ach.snapshot();
+    ph::set_ui_spanish(true);
+    const auto spanish = ach.snapshot();
+    CHECK(english.items.size() == size_t(ph::Achievements::kCount) && spanish.items.size() == english.items.size());
+    std::set<std::string> titles;
+    for (size_t i = 0; i < spanish.items.size(); i++) {
+        const auto& en = english.items[i];
+        const auto& es = spanish.items[i];
+        CHECK(es.id == en.id && es.unlocked == en.unlocked);
+        CHECK(!es.title.empty() && !es.description.empty() && es.description != en.description);
+        CHECK(es.title.size() <= 32 && es.description.size() <= 2 * 45);
+        CHECK(es.title.find('?') == std::string::npos || es.title.find('\xBF') != std::string::npos);  // (not a lost letter)
+        CHECK(es.description.find('?') == std::string::npos || es.description.find('\xBF') != std::string::npos);
+        CHECK(es.description.find("\xC3") == std::string::npos);  // (Latin-1, not UTF-8)
+        CHECK(es.description.back() == '.');
+        titles.insert(es.title);
+    }
+    CHECK(titles.size() == spanish.items.size());
+    ph::set_ui_spanish(false);
+    CHECK(ach.snapshot().items[0].title == english.items[0].title);
 
     // 8. Persistence round-trip & reset
     const int count_before = ach.snapshot().unlocked_count;

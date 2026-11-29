@@ -1,4 +1,6 @@
 #include "achievements.hpp"
+#include "achievements_es.hpp"
+#include "tr.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -291,7 +293,16 @@ const std::vector<AchievementDef>& build_catalog() {
 
 }  // namespace
 
+static_assert(sizeof kAchievementsSpanish / sizeof kAchievementsSpanish[0] == size_t(Achievements::kCount));
 const std::vector<AchievementDef>& Achievements::catalog() { return build_catalog(); }
+
+std::string Achievements::title_of(const AchievementDef& def) {
+    return tr(def.title, kAchievementsSpanish[size_t(def.number - 1)].title);
+}
+
+std::string Achievements::description_of(const AchievementDef& def) {
+    return tr(def.description, kAchievementsSpanish[size_t(def.number - 1)].description);
+}
 
 int Achievements::total_points() {
     static const int kTotal = [] {
@@ -399,8 +410,8 @@ void Achievements::unlock_locked(int idx, uint64_t now_ms) {
     std::fprintf(stderr, "achievement: unlocked #%02d '%s' (+%d pts)\n", def.number, def.title, def.points);
 
     AchievementToast t;
-    t.title = def.title;
-    t.description = def.description;
+    t.title = title_of(def);
+    t.description = description_of(def);
     t.points = def.points;
     t.shown_ms = toast_queue_.empty() ? now_ms : 0;
     toast_queue_.push_back(std::move(t));
@@ -490,6 +501,14 @@ void Achievements::tick(const ntr::Runtime& rt, uint64_t now_ms) {
             adv[i + 3] = uint8_t((w >> 24) & 0xFFu);
         }
 
+        // The progress the frame's showcase draws (main.cpp draw_showcase): kept while the game is in Adventure.
+        progress_.valid = true;
+        for (int i = 0; i < 4; i++) progress_.item_flags[i] = item_flags[i];
+        progress_.adv15 = adv[15];
+        progress_.sand_frames = hourglass_max_frames;
+        progress_.gems[0] = courage_gems, progress_.gems[1] = power_gems, progress_.gems[2] = wisdom_gems;
+        for (int i = 0; i < 8; i++) progress_.treasure[i] = int8_t(peek8(rt, im_ptr + kImTreasure + uint32_t(i)));
+
         // Read PlayerManager health / ship / salvage
         const uint16_t max_health = peek16(rt, pm_ptr + kPmMaxHealth);
         const uint16_t health = peek16(rt, pm_ptr + kPmHealth);
@@ -519,6 +538,7 @@ void Achievements::tick(const ntr::Runtime& rt, uint64_t now_ms) {
         const uint32_t scene = (stage << 8) | uint32_t(room);
         const uint32_t raw_hg = rt.peek32(rel_addr(kRelHourglassCurrent));
         const uint32_t hourglass_cur = (raw_hg > 0u && raw_hg <= kMaxHourglassFrames) ? raw_hg : hourglass_max_frames;
+        progress_.sand_left = std::min(hourglass_cur, kMaxHourglassFrames);
 
         // Read active player pointer for Dongorongo Link <-> Gongoron switch tracking
         const uint32_t player_ptr = rt.peek32(kPtrPlayer);
@@ -1017,8 +1037,8 @@ AchievementsSnapshot Achievements::snapshot() const {
         AchievementView v;
         v.number = cat[i].number;
         v.id = cat[i].id;
-        v.title = cat[i].title;
-        v.description = cat[i].description;
+        v.title = title_of(cat[i]);
+        v.description = description_of(cat[i]);
         v.points = cat[i].points;
         v.category = cat[i].category;
         v.unlocked = unlocked_[i];
@@ -1049,6 +1069,20 @@ bool Achievements::active_toast(uint64_t now_ms, AchievementToast& out) const {
     return false;
 }
 
+// A text (Latin-1: one byte a letter) in lines of at most `most` letters, cut at its spaces.
+static std::vector<std::string> wrap_lines(const std::string& text, size_t most) {
+    std::vector<std::string> lines;
+    for (size_t at = 0; at < text.size();) {
+        size_t space = text.find(' ', at);
+        if (space == std::string::npos) space = text.size();
+        const std::string word = text.substr(at, space - at);
+        if (lines.empty() || lines.back().size() + 1 + word.size() > most) lines.push_back(word);
+        else lines.back() += ' ' + word;
+        at = space + 1;
+    }
+    return lines;
+}
+
 void Achievements::draw_toast(GlPresenter& gl, int win_w, int win_h, float ui, uint64_t now_ms) const {
     AchievementToast t;
     if (!active_toast(now_ms, t)) return;
@@ -1067,22 +1101,22 @@ void Achievements::draw_toast(GlPresenter& gl, int win_w, int win_h, float ui, u
     const float desc_sz = 10.0f * ui;
     const float badge_w = 34.0f * ui;
 
-    const std::string hdr = "ACHIEVEMENT UNLOCKED  +" + std::to_string(t.points) + " PTS";
+    const std::string hdr = tr("ACHIEVEMENT UNLOCKED  +", "LOGRO CONSEGUIDO  +") + std::to_string(t.points) + " PTS";
     const float max_w = std::min(float(win_w) - 24.0f * ui, 460.0f * ui);
     const float text_max_w = std::max(120.0f * ui, max_w - badge_w - pad * 3.0f);
 
     const float hdr_draw = std::min(hdr_sz, text_max_w / float(std::max<size_t>(1, hdr.size())));
     const float title_draw = std::min(title_sz, text_max_w / float(std::max<size_t>(1, t.title.size())));
-    std::string desc = t.description;
-    const size_t max_chars = size_t(std::max(16.0f, text_max_w / (desc_sz * 0.85f)));
-    if (desc.size() > max_chars && max_chars > 4) desc = desc.substr(0, max_chars - 3) + "...";
-    const float desc_draw = std::min(desc_sz, text_max_w / float(std::max<size_t>(1, desc.size())));
+    const std::vector<std::string> desc = wrap_lines(t.description, size_t(std::max(16.0f, text_max_w / (desc_sz * 0.85f))));
+    size_t longest = 1;
+    for (const std::string& line : desc) longest = std::max(longest, line.size());
+    const float desc_draw = std::min(desc_sz, text_max_w / float(longest));
 
     const float content_w = std::max({hdr_draw * float(hdr.size()),
                                       title_draw * float(t.title.size()),
-                                      desc_draw * float(desc.size())});
+                                      desc_draw * float(longest)});
     const float bw = std::min(max_w, badge_w + pad * 3.0f + content_w);
-    const float bh = pad * 2.0f + hdr_draw + title_draw + desc_draw + 10.0f * ui;
+    const float bh = pad * 2.0f + hdr_draw + title_draw + desc_draw * float(desc.size()) + 4.0f * ui * float(desc.size()) + 6.0f * ui;
     const float bx = (float(win_w) - bw) * 0.5f;
     const float by = -bh + (bh + 14.0f * ui) * slide;
 
@@ -1105,7 +1139,10 @@ void Achievements::draw_toast(GlPresenter& gl, int win_w, int win_h, float ui, u
     ty += hdr_draw + 5.0f * ui;
     gl.text(tx, ty, title_draw, t.title, 0xFFFFFFFFu);
     ty += title_draw + 5.0f * ui;
-    gl.text(tx, ty, desc_draw, desc, 0xFFB8C0D0u);
+    for (const std::string& line : desc) {
+        gl.text(tx, ty, desc_draw, line, 0xFFB8C0D0u);
+        ty += desc_draw + 4.0f * ui;
+    }
     (void)win_h;
 }
 

@@ -32,6 +32,8 @@ struct HdGlyph {
     float box_x0 = 0.0f, box_y0 = 0.0f, box_x1 = 0.0f, box_y1 = 0.0f;
 };
 
+// Which release the game is (its variables are elsewhere in each): before it runs.
+void set_text_release(bool europe);
 void set_hd_text_enabled(bool enabled);
 bool hd_text_enabled();
 

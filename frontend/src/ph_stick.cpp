@@ -18,7 +18,6 @@ constexpr uint32_t kTouchDist = 0x58;               // q20 (4096 = 1 pixel): fro
 constexpr uint32_t kTouchAngle = 0x6A;              // s16: 0 down, 0x4000 right, 0x8000 up, 0xC000 left
 constexpr uint32_t kMoveAllowed = 0x7C;             // u8 mUnk_7c: the stylus moves Link this frame
 
-constexpr float kDeadZone = 0.22f;
 constexpr float kNear = 22.0f, kFar = 80.0f;  // the stylus's distance from Link: just past the game's 20-pixel dead
                                               // zone (a slow walk) to a run
 
@@ -26,7 +25,7 @@ bool in_main_ram(uint32_t a) { return a >= 0x02000000u && a < 0x02400000u; }
 
 }  // namespace
 
-bool Stick::touch_for(const ntr::Runtime& rt, float x, float y, int& tx, int& ty) {
+bool Stick::touch_for(const ntr::Runtime& rt, float x, float y, int& tx, int& ty, float dead) {
     const float mag = std::min(1.0f, std::hypot(x, y));
     const uint32_t pc = rt.peek32(kPlayerControl);
     const bool allowed = in_main_ram(pc) && (rt.peek32(pc + kMoveAllowed) & 0xFF) != 0;
@@ -62,11 +61,11 @@ bool Stick::touch_for(const ntr::Runtime& rt, float x, float y, int& tx, int& ty
         }
     }
 
-    if (mag < kDeadZone || !allowed) {
+    if (mag < dead || !allowed) {
         holding_ = false;
         return false;
     }
-    const float r = kNear + (mag - kDeadZone) / (1.0f - kDeadZone) * (kFar - kNear);
+    const float r = kNear + (mag - dead) / (1.0f - dead) * (kFar - kNear);
     const float px = std::clamp(link_x_, 16.0f, 240.0f) + x / mag * r;
     const float py = std::clamp(link_y_, 16.0f, 176.0f) + y / mag * r;
     tx = std::clamp(int(std::lround(px)), 4, 251);

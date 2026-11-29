@@ -19,9 +19,10 @@ namespace ph {
 
 class Stick {
 public:
-    // Stick position x, y in -1..1 (y down). Returns true and the touch point (DS pixels) to hold this frame, or false
-    // to leave the touch screen alone (the stick at rest, or the game not taking stylus moves now).
-    bool touch_for(const ntr::Runtime& rt, float x, float y, int& tx, int& ty);
+    // Stick position x, y in -1..1 (y down), at rest within `dead` of the middle. Returns true and the touch point (DS
+    // pixels) to hold this frame, or false to leave the touch screen alone (the stick at rest, or the game not taking
+    // stylus moves now).
+    bool touch_for(const ntr::Runtime& rt, float x, float y, int& tx, int& ty, float dead = 0.22f);
 
 private:
     bool holding_ = false;          // last frame's touch was the stick's

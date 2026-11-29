@@ -4,19 +4,18 @@ A native port of **The Legend of Zelda: Phantom Hourglass** (Nintendo DS) to Win
 ARM9 code is statically recompiled to C and compiled ahead of time instead of emulated; the rest of the DS comes from
 [melonDS](https://github.com/melonDS-emu/melonDS).
 
+> **This is a fork** with changes to the PC version: the interface, its options, and fixes to the 3D's motion, shadows
+> and textures (branch `pc-improvements`). **All the credit for the project goes to
+> [Daniel Guillot](https://github.com/dguillot-gh/phantom-hourglass-recomp)**, who made it: go there for the original, its
+> downloads and its news. Only the Windows version is played and checked here; the Android one is Daniel's and is not
+> tested with these changes.
+
 > **No game data is included.** The game is built from your own dump, on your own PC or phone. The downloads
 > (`PhantomHourglass.exe`, `PhantomHourglass.apk`) contain only the program. If you build it yourself (below), please
 > don't share what you make: that game folder and APK contain the game.
 
 <p>
   <img src="docs/images/pc-16x9-gpu.jpg" width="100%" alt="PC: a temple room in 16:9 with the GPU renderer at 8x">
-</p>
-<p>
-  <img src="docs/images/phone-16x9-compute-4x.png" width="49%" alt="Phone: 16:9 rendering with Compute at 4x">
-  <img src="docs/images/pc-menu.jpg" width="49%" alt="PC: the side menu (F1) over the game">
-</p>
-<p>
-  <img src="docs/images/phone-minimap-temple.jpg" width="100%" alt="Phone: 21:9 in the Temple of the Ocean King, with the minimap of the floor map and sand timer in the corner">
 </p>
 
 ## Features

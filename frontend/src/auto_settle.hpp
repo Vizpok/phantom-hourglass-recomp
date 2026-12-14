@@ -3,7 +3,7 @@
 // Measured in Phantom Hourglass (bench\senales.ps1, bench\nuevo):
 //   both screens in 3D, no HUD (intro, title, a shop) -> both stacked, one tall picture;
 //   (the software renderer does not know the HUD: taken as without it)
-//   both screens in 3D in the field, from two places (cameras.hpp: a boss, and Link) -> both alike, side by side;
+//   both screens in 3D in the field, from two places (cameras.hpp: a boss, and Link) -> both alike, one over the other;
 //   the same from one place, with the HUD (a boss too tall for one screen) -> both stacked, one tall picture;
 //   the other screen shows nothing (a dialogue over a black top screen) -> only the 3D screen;
 //   no HUD for a moment and the 3D on top (intro, title, menus, the map to draw on) -> both stacked, one tall picture;

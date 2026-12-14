@@ -572,7 +572,7 @@ void test_console_places() {
     }
 }
 
-// Two pictures: both alike, side by side or one over the other, whichever is bigger; never over each other.
+// Two pictures: both alike, one over the other, as the DS has them; never over each other.
 void test_split() {
     AutoView av;
     av.mode = AutoView::Split;
@@ -585,11 +585,8 @@ void test_split() {
                 CHECK(v.top_shown && v.bottom_shown && v.small_layer < 0 && v.console < 0);
                 CHECK(near(v.top.w, v.bottom.w) && near(v.top.h, v.bottom.h) && near(v.top.w * 3, v.top.h * 4));
                 for (const ph::Rect& r : {v.top, v.bottom}) CHECK(r.x >= -0.01f && r.y >= -0.01f && r.x + r.w <= w + 0.01f && r.y + r.h <= h + 0.01f);
-                const bool side = near(v.top.y, v.bottom.y);
-                CHECK(side == (w > h * 1.1f) || w == h);
-                if (side) CHECK(main ? v.bottom.x >= v.top.x + v.top.w + 5 : v.top.x >= v.bottom.x + v.bottom.w + 5);
-                else CHECK(v.bottom.y >= v.top.y + v.top.h + 5);
-                if (side && w > 1000 && w < h * 2) CHECK(v.top.w > w * 0.44f);
+                CHECK(near(v.top.x, v.bottom.x) && v.bottom.y >= v.top.y + v.top.h + 5);
+                if (w > h) CHECK(v.top.h > h * 0.42f);
                 const ph::Rect p = ph::pause_place(v);
                 CHECK(std::abs(p.x + p.w / 2 - w / 2) < 1.5f && std::abs(p.y + p.h / 2 - h / 2) < 1.5f);
             }

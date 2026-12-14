@@ -141,6 +141,7 @@ struct RuntimeOptions {
     int cpu_speed = 4;
     uint8_t language = 1;      // the firmware's language, which the game plays in: 0 Japanese, 1 English, 2 French, 3 German, 4 Italian, 5 Spanish
     std::string console_name;  // the console's name (its firmware nickname, up to 10 characters, UTF-8; empty: melonDS's)
+    int clock = -2;            // the DS's clock at start (Runtime::set_clock: -2 kClockLeft)
     // Builds with FFCC_TRACE_ENTRY only: write each function's first/last frame and call count here on exit.
     std::string profile_path;
     uint64_t dump_at_frame = 0;  // print the CPU state and recent function entries at this frame (debugging)
@@ -182,6 +183,12 @@ public:
     // The ARM9 at 1, 2 or 4 times the DS's 67 MHz (from the next frame). The game is paced by VBlank, so a faster
     // CPU only waits longer in between.
     virtual void set_cpu_speed(int multiplier) = 0;
+
+    // The DS's clock (its RTC, which the game reads for the time and the date), from the next frame and again after
+    // each state loaded (a state carries the time it was taken at): kClockReal the computer's local time; 0 to 23
+    // today at that hour, from where it goes on by itself; kClockLeft as it is (melonDS's: 1 January 2000, midnight).
+    static constexpr int kClockReal = -1, kClockLeft = -2;
+    virtual void set_clock(int hour) = 0;
 
     // With VideoSettings::display_rate, from Host::on_frame: a frame shown `x` (0 to 1) of an emulated frame after
     // the current one, its 3D blended between the game's last two scenes. Returns a GL texture laid out like

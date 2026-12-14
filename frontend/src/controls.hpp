@@ -64,6 +64,8 @@ struct Controls {
     bool ff_toggle = false;   // fast-forward too
     int dead_zone = 1;        // the sticks': 0 small, 1 as it always was, 2 large, 3 largest (one that drifts)
     int aim_speed = 2;        // the new way's mark and pointer: 0 slowest .. 4 fastest (direct_touch.hpp)
+    int draw_slow = 2;        // while the pointer draws the Sand of Hours (Bellum), the game this many times slower, less one: 0 not at all .. 3 x4
+                              // (a symbol the game times, as the Sand of Hours' hourglass, drawn as fast as with a stylus)
     Controls();               // the defaults
     bool operator==(const Controls&) const = default;
     const Slots& operator[](Action a) const { return at[size_t(a)]; }

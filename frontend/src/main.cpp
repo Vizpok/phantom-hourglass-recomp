@@ -20,7 +20,7 @@
 //   PhantomHourglass.exe <rom.nds> [--save-file F] [--data-dir D] [--input-script S] [--exit-after-frames N]
 //                        [--fullscreen] [--unpaced] [--module M] [--read-only-save] [--renderer software|gpu|compute]
 //                        [--scale 2|4|6|8] [--frame none|simple|ds|mixed] [--ds-model ds|lite|dsi|xl] [--frame-color C] [--continue] [--wide] [--wide21] [--textures pixels|smooth|sharp]
-//                        [--fixes 0-3] [--language auto|en|fr|de|it|es] [--hd-text]
+//                        [--fixes 0-3] [--language auto|en|fr|de|it|es] [--clock real|0-23] [--hd-text]
 //                        [--gx-probe] [--gx-dump-at-frame N] [--hidden]  (unattended tests)
 #include <SDL3/SDL.h>
 #ifdef __ANDROID__
@@ -52,6 +52,8 @@
 #include "achievements.hpp"
 #include "auto_settle.hpp"
 #include "cameras.hpp"
+#include "crane.hpp"
+#include "fishing.hpp"
 #include "cursor_hide.hpp"
 #include "autosave.hpp"
 #include "controls.hpp"
@@ -284,6 +286,7 @@ struct Settings {
     int textures = 0;     // the 3D's textures with the GPU renderer: 0 the DS's pixels, 1 smooth, 2 sharp
     int fixes = 0;        // 3D fixes, bits: 1 fewer seams (GPU renderer's better polygons), 2 stable textures (no warp)
     int language = kLangAuto;  // DS firmware language: -1 auto (system locale), 0-5 explicit DS code
+    int clock = -1;       // the DS's clock (Runtime::set_clock): -1 the computer's time; 0-23 today at that hour
     bool hd_text = false; // render OBJ dialogue text with an embedded vector TrueType font
     bool interp = false;  // 3D at 60 fps: the game's 20/30 Hz scenes blended in between (gx_stream.cpp)
     int display = 0;      // the monitor the window opens on: 0 the primary one, -1 the first other one, N the Nth
@@ -292,6 +295,7 @@ struct Settings {
     int autosave = 0;     // (its menu has no page for them)
 #else
     bool chests = true;   // the chests still shut, on a dungeon's map
+    bool stylus = true;   // the mouse's cursor is the game's stylus
     int autosave = 5;     // minutes of play between the states the program saves by itself (0: none)
 #endif
 #ifdef __ANDROID__
@@ -371,10 +375,12 @@ Settings load_settings(const fs::path& p) {
             if (parsed >= kLangAuto) s.language = parsed;
         }
         else if (k == "hd_text") s.hd_text = v == "1";
+        else if (k == "clock") s.clock = v == "real" ? -1 : std::clamp(std::atoi(v.c_str()), 0, 23);
         else if (k == "interp") s.interp = v == "1";
         else if (k == "display") s.display = v == "other" ? -1 : std::clamp(std::atoi(v.c_str()), -1, 16);
         else if (k == "vsync") s.vsync = v != "0";
         else if (k == "chests") s.chests = v != "0";
+        else if (k == "stylus") s.stylus = v != "0";
         else if (k == "autosave") s.autosave = std::clamp(std::atoi(v.c_str()), 0, 120);
         else if (k == "frame") s.frame = parse_frame(v);
         else if (k == "ds_model") s.ds_model = one_of(kDsModels, v, s.ds_model);
@@ -409,11 +415,13 @@ void save_settings(const fs::path& p, const Settings& s) {
     f << "fixes=" << s.fixes << "\n";
     f << "language=" << language_name(s.language) << "\n";
     f << "hd_text=" << (s.hd_text ? 1 : 0) << "\n";
+    f << "clock=" << (s.clock < 0 ? std::string("real") : std::to_string(s.clock)) << "\n";
     f << "interp=" << (s.interp ? 1 : 0) << "\n";
     f << "display=" << (s.display < 0 ? std::string("other") : std::to_string(s.display)) << "\n";
     f << "vsync=" << (s.vsync ? 1 : 0) << "\n";
     f << "autosave=" << s.autosave << "\n";
     f << "chests=" << (s.chests ? 1 : 0) << "\n";
+    f << "stylus=" << (s.stylus ? 1 : 0) << "\n";
     f << "tutorial_keys=" << s.tutorial[0] << "\n";
     f << "tutorial_pad=" << s.tutorial[1] << "\n";
     f << "frame=" << kFrames[std::clamp(int(s.frame), 0, 3)] << "\n";
@@ -675,7 +683,7 @@ struct Shared {
         ph::AutoView v;
         v.mode = ph::AutoView::Mode(auto_mode.load());
         v.main = auto_main.load();
-        if ((v.mode == ph::AutoView::BigSmall || v.mode == ph::AutoView::Split) && auto_swapped.load()) v.main = 1 - v.main;
+        if (v.mode == ph::AutoView::BigSmall && auto_swapped.load()) v.main = 1 - v.main;
         return v;
     }
     std::atomic<bool> blow{false};  // the player's "blow into the mic" input is held
@@ -686,10 +694,12 @@ struct Shared {
     // The tutorial (tutorial.hpp): whether it is told; what has been, with the keyboard and a gamepad; again; which is played
     // with now; what it looks for besides.
     std::atomic<bool> tutorial_on{false}, tutorial_again{false}, pad_play{false}, swapped{false}, hold_opened{false};
+    std::atomic<int> device{0};  // played with last: 0 the mouse or a finger, 1 the keyboard, 2 a gamepad (MenuArt::device)
     std::array<std::atomic<uint32_t>, 2> tutorial_told{};
     std::atomic<float> start_part{0.0f};  // Start, held: of the time it takes to open the menu (start_hold.hpp)
     std::atomic<int> right_x{0}, right_y{0};  // the gamepad's right stick, of 1000: the pointer (direct_touch.hpp)
     std::atomic<int> aim_speed{ph::kAimNormal};
+    std::atomic<int> draw_slow{2};  // Controls::draw_slow
     std::atomic<int> mouse_aim{-1};           // where the mouse is on the touch screen, moved lately: x | y << 16
     std::atomic<bool> stick_on{false};       // the analog stick moves Link (ph_stick.hpp)
     std::atomic<int> stick_x{0}, stick_y{0};  // where it is, -1000..1000 (y down)
@@ -792,12 +802,15 @@ public:
         : s_(s), window_(window), audio_(audio), script_(std::move(script)), exit_after_(exit_after), unpaced_(unpaced) {}
 
     void attach(ntr::Runtime* rt) { rt_ = rt; }
+    // The DS's clock: the game starts with `start` (RuntimeOptions::clock), and the menu's changes to `chosen` (the
+    // settings') go to it from then on; not in scripted tests (kClockLeft: always the same time), but with --clock.
+    void set_clock(int start, int chosen) { clock_live_ = start != ntr::Runtime::kClockLeft, clock_chosen_ = chosen; }
     // Continue: load the resume state as soon as the game runs. `resume`: write one when the app quits or goes to the
     // background (not in scripted test runs).
     void set_resume(bool continue_at_start, bool resume) { continue_ = continue_at_start, resume_ = resume; }
     void set_gl(ph::GlPresenter* gl) { gl_ = gl; }
 
-    static constexpr uint32_t kHud = 0x027E103C, kChartPen = 0x2C, kSeaChart = 17;  // the HUD's parts; the chart's: its pen
+    static constexpr uint32_t kHud = 0x027E103C, kChartPen = 0x2C, kSeaChart = 17, kCraneScreen = 34;  // the HUD's parts; the chart's: its pen
     static constexpr uint32_t kScreenMode = 0x027E077C;  // the game's screen: 1 the field's, 4 its map, 17 the sea chart, 26 a shop's counter
     // The new controls (ph_direct.hpp), for the frame to come: the player's, or a script's.
     struct Direct {
@@ -817,6 +830,7 @@ public:
         in.on = s_.direct_on.load() && (live || !script_.empty());
         in.dead = float(s_.stick_dead.load()) / 1000.0f;
         if (!in.on) {
+            crane_on_ = false;
             aim_.drop(), pointer_.hide();
             pointer_now_ = {};
             lock_now_ = {};
@@ -845,26 +859,94 @@ public:
         ph::Pointer::In p;
         p.rx = rx, p.ry = ry, p.walking = walking, p.control = control;
         if (!ph::direct::rubbing()) p.lx = in.x, p.ly = in.y;
-        // (the field's screen is 1: what is told there, animations, talks, going from a place to another, asks for nothing)
+        // (the field's screen is 1: what is told there, animations, talks, going from a place to another, asks for nothing;
+        // but Link standing there, out of his orders, with nothing told, waits for the stylus: a door's sign to be drawn)
         p.faded = last_.faded;
-        p.asked = !control && (last_.veiled || ph::direct::asked() || (rt_ && rt_->peek32(kScreenMode) != 1));
+        const bool waits = waiting(control);
+        p.asked = !control && (last_.veiled || ph::direct::asked() || (rt_ && rt_->peek32(kScreenMode) != 1) || waits);
         // The sea chart: the pointer begins at the ship, and stays with the route's pen while it draws.
         const uint32_t screen = rt_ ? rt_->peek32(kScreenMode) : 1;
         if (screen == kSeaChart) {
             const auto there = [](uint32_t a) { return a >= 0x02000000u && a < 0x02400000u; };
             const uint32_t hud = rt_->peek32(kHud), parts = there(hud) ? rt_->peek32(hud) : 0, pen = there(parts) ? rt_->peek32(parts + kChartPen) : 0;
             if (there(pen)) {
-                p.leash = (rt_->peek32(pen + 0x58) & 0xFFu) == 1;
+                p.leash = (rt_->peek32(pen + 0x58) & 0xFFu) == 1, p.pen = true;
                 p.hx = float(int32_t(rt_->peek32(pen + 0x30))) / 4096.0f, p.hy = float(int32_t(rt_->peek32(pen + 0x34))) / 4096.0f;
                 if (screen != screen_was_ && p.hx >= 0 && p.hx < 256 && p.hy >= 0 && p.hy < 192) pointer_.place(p.hx, p.hy);
             }
         }
+        // A bombchu's map (the item's button held, by ItemAim): its way is drawn from Link, in the middle; Act draws it.
+        const bool chu_map = aim_.drawing();
+        if (chu_map) {
+            p.asked = true, p.control = false, p.pen = true, p.hx = 128, p.hy = 96;
+            if (!chu_was_) pointer_.show(p.hx, p.hy);
+        }
+        chu_was_ = chu_map;
         screen_was_ = screen;
+        // The treasure hunt's crane: the sticks are its lever's.
+        ph::CraneSticks::In lever;
+        if (screen == kCraneScreen && rt_) {
+            constexpr uint32_t kWho = 0x027E0F90, kAlong = 0x32C, kAbove = 0x330, kGear = 0x334;  // (the ship's, while it is the crane)
+            const uint32_t who = rt_->peek32(kWho);
+            if (who >= 0x02000000u && who < 0x02400000u) {
+                // (its gears: 0 1 2 up with the treasure, 3 4 5 down - as it goes, slower, faster; others, it is not moved)
+                const uint32_t gear = rt_->peek32(who + kGear);
+                lever.active = gear <= 5 && !last_.faded && !balloon();
+                lever.lever = int(int32_t(rt_->peek32(who + kAlong))), lever.gear = int(int32_t(rt_->peek32(who + kAbove)));
+                lever.along = in.x, lever.speed = ry, lever.dead = in.dead;  // (the left stick along, the right one its speed)
+                if (!s_.pad_play.load() && std::abs(in.y) > std::abs(ry)) lever.speed = in.y;  // (a keyboard has one)
+            }
+        }
+        const ph::Touch crane = crane_.frame(lever);
+        crane_on_ = lever.active;
+        if (lever.active) rx = ry = in.x = in.y = 0;
+        // The fishing rod: the sticks are its (fishing.hpp). (The ship: its vtable, AZEP's; what it does, 6 while it fishes;
+        // the rod's gauge.)
+        ph::FishSticks::In rod;
+        if (screen == 1 && rt_ && !lever.active) {
+            constexpr uint32_t kWho = 0x027E0F90, kShip = 0x0218AAAC, kDoes = 0x28, kFishes = 6, kGauge = 0x3C4;
+            const uint32_t who = rt_->peek32(kWho);
+            rod.active = who >= 0x02000000u && who < 0x02400000u && rt_->peek32(who) == kShip && rt_->peek32(who + kDoes) == kFishes &&
+                         !last_.faded && !balloon();
+            if (rod.active) rod.gauge = int(int32_t(rt_->peek32(who + kGauge))), rod.lx = in.x, rod.ly = in.y, rod.rx = rx, rod.ry = ry;
+        }
+        const ph::FishSticks::Out rodded = rod_.frame(rod);
+        fish_ask_ = int(rodded.ask);
+        if (rod.active) rx = ry = in.x = in.y = 0;
+        // The ship's wheel in Link's hands (in the fog): no course button nor jump, only Go and Stop. The left stick turns it.
+        bool helm = false;
+        if (screen == 1 && rt_ && ph::direct::at_sea() && control) {
+            constexpr uint32_t kSeaButtons = 0x10;  // (the HUD's: 0xC0 with the course button and the jump)
+            const uint32_t hud = rt_->peek32(kHud);
+            helm = hud >= 0x02000000u && hud < 0x02400000u && (rt_->peek32(hud + kSeaButtons) & 0xC0u) == 0 && !last_.faded && !balloon();
+        }
+        const ph::Touch wheel = helm_.frame(helm, in.x, in.dead);
+        if (helm) in.x = in.y = 0;
+        // Gongoron, in Link's stead: the game walks him to the stylus put down near him, and rolls him to it far away. The
+        // stick puts it there, the way it is pushed: a little, a few steps; all the way, a roll.
+        ph::Touch goron;
+        if (screen == 1 && rt_ && control && !ph::direct::at_sea()) {
+            constexpr uint32_t kWhoPlays = 0x027E0FCC, kGongoron = 0x0217A244;  // (the one played; Gongoron's vtable, AZEP and AZEE's)
+            const uint32_t who = rt_->peek32(kWhoPlays), vt = who >= 0x02000000u && who < 0x02400000u ? rt_->peek32(who) : 0;
+            const float push = std::min(1.0f, std::hypot(in.x, in.y));
+            int gx = 0, gy = 0;
+            uint16_t facing = 0;
+            if ((vt == kGongoron || vt == kGongoron - 0x60) && push > in.dead && ph::direct::link_at(gx, gy, facing)) {
+                const float far = push > 0.7f ? 100.0f : 20.0f + 40.0f * (push - in.dead) / std::max(0.05f, 0.7f - in.dead);
+                goron = {true, std::clamp(int(std::lround(float(gx) + in.x / push * far)), 3, 252),
+                         std::clamp(int(std::lround(float(gy) + in.y / push * far)), 3, 188)};
+                in.x = in.y = 0;
+            }
+        }
         p.still = screen == 1 && ph::direct::at_sea();  // (there the left stick looks round)
         p.press = (in.pressed & kAct) != 0 && !bomb_was_, p.held = (held & kAct) != 0;  // (a bomb in his hands: ItemAim's)
         p.extra = s_.wide_layer.load() == 1 ? s_.wide_extra.load() : 0;
         p.speed = s_.aim_speed.load(), p.dead = in.dead;
-        pointer_now_ = pointer_.frame(p);
+        if (lever.active || wheel.down || rod.active) pointer_.hide(), pointer_now_ = {};
+        else p.scale = float(slowed_), pointer_now_ = pointer_.frame(p);
+        // While the pointer draws the Sand of Hours' hourglass (Bellum's: the game times its stroke), the game goes slower,
+        // and the pointer as much faster in its frames: as fast as ever to the player, a stroke as quick as a stylus's to it.
+        slowed_ = pointer_now_.touching && !p.leash && !p.still && hourglass_asked() ? 1 + std::clamp(s_.draw_slow.load(), 0, 3) : 1;
         if (pointer_now_.took) in.pressed &= ~kAct;
         if (pointer_now_.touching) {
             held &= ~kAct;
@@ -891,6 +973,9 @@ public:
         in.lock = (held & kLockBit) != 0;
         if (const int m = s_.mouse_aim.load(); live && m >= 0) a.mouse = true, a.mx = m & 0xFFFF, a.my = m >> 16;
         a.act = (in.pressed & kAct) != 0, a.point = pointer_now_.shown, a.px = pointer_now_.x, a.py = pointer_now_.y;
+        constexpr uint32_t kRoll = ph::direct::move_bit(ph::direct::Move::Roll);
+        a.caught = ph::direct::hook_caught(), a.cancel = (in.pressed & kRoll) != 0;
+        a.wait = a.lock && ph::direct::hammer_going(), a.again = a.lock && ph::direct::hammer_locked();
         const bool aimed_before = aim_.busy();
         const ph::ItemAim::Out aimed = aim_.frame(a);
         in.stop = aimed_before && !aim_.busy();
@@ -908,12 +993,31 @@ public:
             pointer_now_.shown = true, pointer_now_.x = aimed.mx, pointer_now_.y = aimed.my;
         }
         if (aimed.took) in.pressed &= ~kAct, pointer_.hide();
+        if (aimed.cancelled) in.pressed &= ~kRoll;  // (B lets the hook go: no roll)
         if (aimed.aiming) in.x = in.y = 0;
-        // A talk: Act goes on with it. The game's buttons do not; a tap anywhere does: at the top, where nothing is.
-        if ((in.pressed & kAct) && !control && !p.asked && ph::direct::hooked() && !ph::direct::rubbing()) in.pressed &= ~kAct, talk_ = 5;
+        // A talk: Act goes on with it. The game's buttons do not; a tap anywhere does: low in the middle, where its words are
+        // and no button is (at the top a new item's own is, after a chest). At the crane, at the top: its lever is low.
+        // (Link is nowhere while a part of the ship is shown, and its words are there.)
+        if ((in.pressed & kAct) && !control && (!p.asked || (screen == kCraneScreen && balloon())) && (ph::direct::hooked() || balloon()) && !ph::direct::rubbing()) in.pressed &= ~kAct, talk_ = 8;  // (8: a stale touch of the player's given way, touch_turns.hpp, still 5 after its gap)
         if (talk_ > 0 && !out.touch.down) {
             talk_--;
-            out.touch = {true, 128, 22};
+            out.touch = {true, 128, screen == kCraneScreen ? 22 : 150};
+        }
+        if (lever.active) {  // (its arrow: back on the ship)
+            if (in.pressed & ph::direct::move_bit(ph::direct::Move::Roll)) leave_ = 5;
+            in.pressed = 0;
+            if (crane.down && leave_ == 0) out.touch = crane;
+        }
+        if (rod.active) {  // (its arrow, at the bottom on the left: back on the ship)
+            if (in.pressed & ph::direct::move_bit(ph::direct::Move::Roll)) leave_ = 5;
+            if (rodded.touch.down && leave_ == 0 && !out.touch.down) out.touch = rodded.touch;
+        }
+        if (leave_ > 0) leave_--, out.touch = lever.active || rod.active ? ph::Touch{true, 13, 180} : ph::Touch{};
+        if (wheel.down && !out.touch.down) out.touch = wheel;
+        if (goron.down && !out.touch.down) out.touch = goron;
+        if (int lx = 0, ly = 0; ph::direct::let_go_tap() && !out.touch.down) {
+            uint16_t facing = 0;
+            if (ph::direct::link_at(lx, ly, facing)) out.touch = {true, std::clamp(lx, 3, 252), std::clamp(ly + 45, 3, 188)};
         }
         in.rx = rx, in.ry = ry;
         in.look = tutorial_show_.step != ph::Tutorial::Count || s_.tutorial_on.load();
@@ -929,6 +1033,7 @@ public:
             bomb_was_ = aimed.kept;
             if (in.items) did_ |= T::bit(T::Turn);
             if (pointer_now_.shown && !aimed.touch.down) did_ |= T::bit(T::Pen);
+            if (lever.active && crane.down) did_ |= T::bit(T::Crane);
         }
         in.pressed &= kItemBit - 1;
         in.act_held = (held & kAct) != 0;
@@ -955,8 +1060,9 @@ public:
         T::Seen t;
         t.pad = s_.pad_play.load();
         t.direct = controls_now_.direct || (!script_.empty() && s_.direct_on.load());
-        t.playing = (live || !script_.empty()) && p.valid && frame.hud_absent < 3 && !frame.veiled && !s_.menu_paused.load() &&
-                    (!t.direct || (ph::direct::in_control() && !ph::direct::rubbing()));
+        t.crane = t.direct && crane_on_;  // (the crane's screen has no HUD, and Link is not the player's there)
+        t.playing = (live || !script_.empty()) && p.valid && (frame.hud_absent < 3 || t.crane) && !frame.veiled && !s_.menu_paused.load() &&
+                    (!t.direct || t.crane || (ph::direct::in_control() && !ph::direct::rubbing())) && fish_ask_.load() == 0;  // (fishing: its own)
         t.sword = (p.item_flags[0] & 1u) != 0;
         t.item = ph::direct::item_at_hand() >= 2, t.bomb = ph::item_kept(ph::direct::item_at_hand());
         int items = 0;
@@ -1014,6 +1120,11 @@ public:
                 break;
             case T::Touch: words(ph::tr("Touch with the ", "Toca con el ")), named(ph::tr("Mouse", "Ratón")), words(ph::tr(" to walk there", " para caminar ahí")); break;
             case T::Screens: key(A::Swap), words(ph::tr(" swaps the screens", " cambia las pantallas")); break;
+            case T::Crane:
+                if (pad) named(ph::tr("L stick", "Stick izq.")), words(ph::tr(" moves the crane, ", " mueve la grúa, ")), named(ph::tr("R stick", "Stick der."));
+                else key(A::LinkLeft), key(A::LinkRight), words(ph::tr(" move the crane, ", " mueven la grúa, ")), key(A::LinkUp), key(A::LinkDown);
+                words(ph::tr(" its speed; ", " su velocidad; ")), key(A::Roll), words(ph::tr(" back to the ship", " vuelve al barco"));
+                break;
             case T::NewWay: words(ph::tr("To play with it: Controls, Movement, New", "Para jugar con él: Controles, Movimiento, Nuevo")); break;
             case T::HoldStart:
                 if (!pad && !hold) key(A::Pause);  // (Esc, at once)
@@ -1038,6 +1149,46 @@ public:
             gl_->sprite(src, {std::round(v.top.x + x * k), std::round(v.top.y + y * k), float(src.w) * k, float(src.h) * k}, false, 0);
         }
     }
+    bool clock_live_ = false;  // the DS's clock follows the menu (set_clock)
+    int clock_chosen_ = -1;    // what was chosen there last
+    // Keys or a gamepad: under the item at hand's picture (the touch screen's, top right), the arrows that turn to the one
+    // before and after, and at its corner the button that uses it; as the DS's own. (The mouse: nothing. The item out:
+    // nothing either, the game's Cancel is there.)
+    void draw_item_keys(const ntr::Frame& frame, const ph::Views& v, const ph::Controls& c) {
+        const int device = s_.device.load();
+        if (!device || !rt_ || !v.bottom_shown || frame.faded || frame.veiled || frame.other_blank || rt_->peek32(kScreenMode) != 1) return;
+        if (ph::direct::at_sea() || !ph::direct::in_control() || ph::direct::item_at_hand() < 0 || ph::direct::item_out()) return;
+        const bool pad = device == 2;
+        const auto name = [&](ph::Action a, const char* arrow) -> std::string {  // (its first key, or button)
+            const ph::Slots& slots = (c.direct ? c.at : c.other)[size_t(a)];  // (the new way's: --new-controls keeps them in `other`)
+            for (int i = pad ? ph::kPadSlot : 0; i < (pad ? ph::kSlotCount : ph::kPadSlot); i++) {
+                const ph::Binding& b = slots[size_t(i)];
+                if (!b) continue;
+                if (b.kind == ph::Binding::Button && (b.code == SDL_GAMEPAD_BUTTON_DPAD_LEFT || b.code == SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) return arrow;
+                return ph::binding_name(b);
+            }
+            return {};
+        };
+        const std::string before = name(ph::Action::PrevItem, "\x83"), after = name(ph::Action::NextItem, "\x84"),
+                          use = name(ph::Action::Item, "");
+        const float k = v.bottom.w / 256.0f, scale = 10.0f * k / 16.0f, gap = 2.0f * k;  // (caps 10 of the DS's pixels high)
+        const float wb = before.empty() ? 0 : ph::ds_cap_width(*gl_, scale, before, pad), wa = after.empty() ? 0 : ph::ds_cap_width(*gl_, scale, after, pad);
+        float x = std::min(v.bottom.x + 242.0f * k - (wb + wa + gap) / 2, v.bottom.x + 255.0f * k - (wb + wa + gap));
+        const float cy = std::round(v.bottom.y + 38.0f * k);  // (the picture: 229-255 across, 2-30 down)
+        if (!before.empty()) x += ph::ds_cap(*gl_, std::round(x), cy, scale, before, pad) + gap;
+        if (!after.empty()) ph::ds_cap(*gl_, std::round(x), cy, scale, after, pad);
+        if (!use.empty()) {
+            const float w = ph::ds_cap_width(*gl_, scale, use, pad);
+            ph::ds_cap(*gl_, std::round(v.bottom.x + 229.0f * k - w * 0.6f), std::round(v.bottom.y + 28.0f * k), scale, use, pad);
+        }
+    }
+    // Bellum's fight asks for the Sand of Hours' hourglass to be drawn: its icon tapped, the screen in its yellow frame. (Its
+    // overlay's: two of its words, there in that fight alone, and its flag. AZEP's; elsewhere it is never asked.)
+    bool hourglass_asked() const {
+        if (!rt_) return false;
+        constexpr uint32_t kTable = 0x0217A3A0, kTableIs = 0x020C173C, kBoss = 0x0217A4A0, kBossIs = 0x0216D0F8, kAsked = 0x0217A500;
+        return rt_->peek32(kTable) == kTableIs && rt_->peek32(kBoss) == kBossIs && (rt_->peek32(kAsked) & 0xFFu) == 1;
+    }
     // A balloon of the game's is up (a talk; its pause asking): either screen's, the message manager's windows.
     bool balloon() const {
         if (!rt_) return false;
@@ -1045,6 +1196,20 @@ public:
         for (const uint32_t at : {0x027E0C90u, 0x027E0C98u})
             if (const uint32_t window = rt_->peek32(at); there(window) && int16_t(rt_->peek32(window + 0x15C) & 0xFFFFu) > 0) return true;
         return false;
+    }
+    // The game waits for the stylus on the field's own screen: Link out of his orders, standing where he was for a third of a
+    // second, with nothing told and nothing fading (a door whose sign is to be drawn: what else asks nothing, nothing moves).
+    // A roll or a push moves him; what he is told, a balloon, has Act go on with it (talk_). Called once a frame.
+    bool waiting(bool control) {
+        constexpr uint32_t kPlayerPos = 0x027E0F94;
+        constexpr int kStill = 20;
+        uint32_t at[3] = {};
+        for (uint32_t i = 0; i < 3 && rt_; i++) at[i] = rt_->peek32(kPlayerPos + i * 4);
+        const bool same = std::equal(at, at + 3, still_at_);
+        std::copy(at, at + 3, still_at_);
+        const bool screen = rt_ && rt_->peek32(kScreenMode) == 1;
+        still_ = !control && same && screen && !last_.faded && !last_.veiled && !balloon() && ph::direct::hooked() ? std::min(still_ + 1, kStill) : 0;
+        return still_ >= kStill;
     }
     // The lid: the game asks to be closed and opened once, to press a wall's emblem against the sea chart. There a button does it.
     void lid_frame(const ntr::Frame& frame, bool& touching, int tx, int ty) {
@@ -1094,7 +1259,8 @@ public:
         const bool sprites = atlas.rects.size() >= size_t(kShowcaseSprites);
         const bool pad = s_.pad_play.load();
         if (tutorial_show_.step != ph::Tutorial::Count && tutorial_show_.there > 0) {
-            const ph::Rect r = v.small_layer >= 0 ? ph::pause_place(v) : v.bottom_shown ? v.bottom : v.top;
+            // (at the crane, over the sea: not on its lever)
+            const ph::Rect r = v.small_layer >= 0 ? ph::pause_place(v) : crane_on_ && v.top_shown ? v.top : v.bottom_shown ? v.bottom : v.top;
             const float k = r.h / 192.0f;
             const ph::HintLine line = tutorial_line(tutorial_show_.step, tutorial_show_.pad);
             float n = std::max(1.0f, std::round(k * 0.72f));
@@ -1159,6 +1325,8 @@ public:
         const Direct direct = direct_frame(f, live);
         held |= direct.buttons;
         tutorial_frame(frame, live, touching);
+        for (const ScriptStep& st : script_)  // (a script's stylus: the player's, by turns with the controls' as theirs)
+            if (st.tx >= 0 && f >= st.frame && f < st.frame + st.frames) touching = true, tx = st.tx, ty = st.ty;
         {   // (a finger on the touch screen comes first, and the stick's stylus is lifted before it: touch_turns.hpp)
             const ph::Touch player{touching, tx, ty};
             ph::Touch stick = direct.touch;
@@ -1190,7 +1358,6 @@ public:
             if (f >= st.frame && f < st.frame + st.frames) {
                 held |= st.buttons;
                 if (f == st.frame) pressed |= st.buttons;
-                if (st.tx >= 0) touching = true, tx = st.tx, ty = st.ty;
                 if (st.blow) blow = true;
                 if (st.puff) blow_sample = true;
                 if (st.lid && f == st.frame) lid_frames_ = kLidFrames;
@@ -1549,6 +1716,7 @@ private:
         menu.veiled = frame.veiled;
         const int extra = v.console >= 0 ? 0 : wide_extra;
         rt_->set_hud_inside(v.console >= 0);
+        if (clock_live_ && view.clock != clock_chosen_) rt_->set_clock(clock_chosen_ = view.clock);
         s_.wide_extra = extra;
         s_.wide_layer = frame.wide_layer;
         std::array<ph::HudMove, 32> frame_hud{};
@@ -1583,6 +1751,7 @@ private:
             gl_->draw_hd_text(layer, r, wide ? extra : 0, wide ? frame_hud.data() : nullptr, wide ? frame_hud_count : 0);
         }
         draw_chests(frame, v);
+        draw_item_keys(frame, v, controls);
         // The minimap: the screen not shown, small, where the phone's pad put it (ph::pad::map_*), like a game's
         // corner map. The same picture as that screen would show, kept to its own shape inside the rectangle.
         // (Hidden while the game shows no HUD for half a second: cutscenes. DsPad hides its frame too.)
@@ -1639,6 +1808,7 @@ private:
             int lx = 0, ly = 0;
             uint16_t facing = 0;
             if (ph::direct::rubbing() && ph::direct::link_at(lx, ly, facing)) draw_rub(at_x(float(lx)), at_y(float(ly) - 14.0f), k, s_.pad_play.load());
+            if (const int ask = fish_ask_.load(); ask != 0) draw_fish(r, k, ask == int(ph::FishSticks::Ask::Wind));
         }
         // Frames per second: the game's frames shown, counted over a second.
         if (count_game_frame) fps_frames_++;
@@ -1735,6 +1905,7 @@ private:
             art.now = SDL_GetTicks();
             art.seconds = float(art.now % 3600000) / 1000.0f;
             art.held = s_.actions.load();
+            art.device = s_.device.load();
             if (s_.showcase.rects.size() >= size_t(kShowcaseSprites))
                 art.fairy = {s_.showcase.rects[kShFairy0], s_.showcase.rects[kShFairy0 + 1]};
             menu.draw(*gl_, ms, float(w), float(h), ui, float(ph::pad::game_fps10.load()) / 10.0f, art,
@@ -1803,6 +1974,41 @@ private:
     uint64_t pen_down_ = 0;
 
     // Something holds Link: the pen rubs over him, and under it what to move (a gamepad's two sticks).
+    // The fishing rod's sticks, in the touch screen's corner (bottom, right): the left one goes round (the reel), the right
+    // one down (the pull); the one the gauge asks for is lit, the other faint.
+    void draw_fish(const ph::Rect& r, float k, bool wind) {
+        const float n = std::max(1.0f, std::round(k)), t = float(SDL_GetTicks() % 1000000) * 0.001f;
+        const float cy = std::round(r.y + r.h - 22.0f * n);
+        const auto disc = [&](float cx, float y, float half, uint32_t argb) {  // (of pixels)
+            for (float row = -half; row <= half; row += 1.0f) {
+                const float w = std::floor(std::sqrt(std::max(0.0f, half * half + half * 0.8f - row * row)));
+                gl_->fill({cx - w * n, y + row * n, (2 * w + 1) * n, n}, argb);
+            }
+        };
+        const auto faint = [](uint32_t argb, bool lit) { return lit ? argb : (argb & 0x00FFFFFFu) | (((argb >> 24) * 2 / 5) << 24); };
+        for (const bool left : {true, false}) {
+            const bool lit = left == wind;
+            const float cx = std::round(r.x + r.w - (left ? 56.0f : 21.0f) * n);
+            float dx = 0, dy = 0;
+            if (left) dx = std::round(std::cos(t * 7.0f) * 4.0f), dy = std::round(std::sin(t * 7.0f) * 4.0f);  // (round and round)
+            else dy = std::round(std::fmod(t * 1.6f, 1.0f) * 5.0f);  // (down, again and again)
+            disc(cx, cy, 14, faint(0xC0060C1C, lit)), disc(cx, cy, 13, faint(0xE01C2C4E, lit));
+            disc(cx + dx * n, cy + dy * n, 6, faint(0xFF3A2C10, lit)), disc(cx + dx * n, cy + dy * n, 5, faint(lit ? 0xFFFFD45Cu : 0xFFD6B468u, lit));
+            // (its letter, at its upper left: L, R; three by five pixels, two to a pixel)
+            static constexpr uint8_t kL[5] = {4, 4, 4, 4, 7}, kR[5] = {6, 5, 6, 5, 5};
+            const uint8_t* rows = left ? kL : kR;
+            const float m = 2.0f * n, lx0 = cx - 17.0f * n, ly0 = cy - 17.0f * n;
+            for (int row = 0; row < 5; row++)
+                for (int col = 0; col < 3; col++)
+                    if (rows[row] & (4 >> col)) {
+                        gl_->fill({lx0 + float(col) * m - n, ly0 + float(row) * m - n, m + 2 * n, m + 2 * n}, faint(0xE0101828, lit));
+                    }
+            for (int row = 0; row < 5; row++)
+                for (int col = 0; col < 3; col++)
+                    if (rows[row] & (4 >> col)) gl_->fill({lx0 + float(col) * m, ly0 + float(row) * m, m, m}, faint(0xFFFFFFFFu, lit));
+        }
+    }
+
     void draw_rub(float x, float y, float k, bool pad) {
         const float n = std::max(1.0f, std::round(k)), t = float(SDL_GetTicks() % 1000000) * 0.001f;
         const float swing = std::sin(t * 17.0f), reach = 24.0f * n;
@@ -2022,7 +2228,11 @@ private:
             work_start_ = clock::now();
             return;
         }
-        const auto period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(kFrameSeconds));
+        if (audio_ && slowed_ != audio_slowed_) {  // (the sound as slow, and as low)
+            SDL_SetAudioStreamFrequencyRatio(audio_, 1.0f / float(slowed_));
+            audio_slowed_ = slowed_;
+        }
+        const auto period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(kFrameSeconds * slowed_));
         if (next_.time_since_epoch().count() == 0 || now - next_ > std::chrono::milliseconds(100)) next_ = now;
         next_ += period;
         if (next_ > now) SDL_DelayPrecise(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(next_ - now).count()));
@@ -2058,6 +2268,14 @@ private:
     ph::TouchTurns turns_;
     ph::ItemAim aim_;
     ph::Pointer pointer_;
+    int slowed_ = 1, audio_slowed_ = 1;  // the game this many times slower: the pointer draws (Controls::draw_slow)
+    ph::CraneSticks crane_;
+    ph::FishSticks rod_;
+    std::atomic<int> fish_ask_{0};  // the rod in his hands: what its gauge asks for (FishSticks::Ask), to be drawn
+    bool chu_was_ = false;  // a bombchu's map, the frame before
+    bool crane_on_ = false;  // its lever is the sticks' now
+    ph::HelmSticks helm_;
+    int leave_ = 0;  // (its arrow is touched, so many frames still)
     ph::Pointer::Out pointer_now_;
     ph::Tutorial tutorial_;
     ph::Tutorial::Show tutorial_show_;
@@ -2070,6 +2288,8 @@ private:
         float x = 0, y = 0;  // DS pixels: over what Link is locked on to
     } lock_now_;
     int talk_ = 0;  // frames of the tap that goes on with a talk
+    int still_ = 0;  // frames Link has stood out of his orders, with nothing told (waiting())
+    uint32_t still_at_[3] = {};  // (where he stood)
 #ifndef __ANDROID__
     int thumbs_version_ = -1;  // the slot pictures in gl_ (states_version)
     std::array<std::string, kSlots> times_{};
@@ -2175,7 +2395,7 @@ void error_box(const std::string& text, SDL_Window* window = nullptr) {
 }
 
 #ifdef PH_PC_SETUP
-// ---- first-run setup (PC): the player's ROM → ph_game.dll in the data folder, built here (game_builder.cpp) ----
+// ---- first-run setup (PC): the player's ROM â†’ ph_game.dll in the data folder, built here (game_builder.cpp) ----
 
 // The system's open-file dialog; "" when cancelled.
 fs::path pick_rom_file() {
@@ -2350,7 +2570,7 @@ int main(int argc, char** argv) {
     uint64_t gx_dump_arg = 0;
     std::string frame_arg, ds_model_arg, frame_color_arg;
     std::string renderer_arg, textures_arg;
-    int scale_arg = 0, fixes_arg = -1, language_arg = -2;
+    int scale_arg = 0, fixes_arg = -1, language_arg = -2, clock_arg = -3;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         const bool has = i + 1 < argc;
@@ -2373,6 +2593,10 @@ int main(int argc, char** argv) {
         else if (a == "--hidden") hidden_arg = g_unattended = true;
         else if (a == "--textures" && has) textures_arg = argv[++i];
         else if (a == "--fixes" && has) fixes_arg = std::atoi(argv[++i]);
+        else if (a == "--clock" && has) {  // real, or an hour (0-23): in tests too
+            const std::string c = argv[++i];
+            clock_arg = c == "real" ? -1 : std::clamp(std::atoi(c.c_str()), 0, 23);
+        }
         else if (a == "--language" && has) {
             language_arg = parse_language(argv[++i]);
             if (language_arg < kLangAuto) {
@@ -2565,6 +2789,7 @@ int main(int argc, char** argv) {
     shared.tutorial_on = !testing || !tutorial_arg.empty();
     shared.chests = settings.chests;
     shared.pad_play = tutorial_arg == "pad";
+    shared.device = tutorial_arg == "pad" ? 2 : tutorial_arg == "keys" ? 1 : 0;
     shared.view = settings;
     shared.autosave_s = autosave_arg >= 0 ? autosave_arg : testing ? 0 : settings.autosave * 60;
     shared.europe = is_europe;
@@ -2596,6 +2821,8 @@ int main(int argc, char** argv) {
     args.options.save_data = read_file(save_path);
     args.options.console_name = "Link";
     args.options.language = resolve_language(settings.language, is_europe);
+    args.options.clock = clock_arg >= -1 ? clock_arg : testing ? ntr::Runtime::kClockLeft : settings.clock;  // (scripted tests: always the same time)
+    host.set_clock(args.options.clock, settings.clock);
     ph::set_ui_spanish(args.options.language == kLangEs);  // (the menu speaks the game's language: Spanish or English)
     args.options.fps_probe = fps_probe_arg;
     args.options.gx_probe = gx_probe_arg;
@@ -2699,6 +2926,7 @@ int main(int argc, char** argv) {
         ms.fixes = settings.fixes;
         ms.compute = settings.compute;
         ms.language = settings.language;
+        ms.clock = settings.clock;
         ms.europe = is_europe;
         ms.hd_text = settings.hd_text;
         ms.interp = settings.interp;
@@ -2728,6 +2956,7 @@ int main(int argc, char** argv) {
         settings.fixes = ms.fixes;
         settings.compute = ms.compute;
         settings.language = ms.language;
+        settings.clock = ms.clock;
         settings.interp = ms.interp;
         settings.vsync = ms.vsync;
         settings.autosave = ms.autosave;
@@ -2789,17 +3018,19 @@ int main(int argc, char** argv) {
     [[maybe_unused]] ph::StartHold start_hold;
     bool menu_was_open = false;
     [[maybe_unused]] ph::CursorHide cursor_hide;
+    [[maybe_unused]] SDL_Cursor* pen_cursor = nullptr;  // the mouse's: the game's stylus, so many times its size
+    [[maybe_unused]] int pen_cursor_n = 0;
     [[maybe_unused]] int stick_nav = 0;  // the stick's direction in the menu (0: at rest)
     [[maybe_unused]] ph::ActionSet axis_was = 0;  // the actions the gamepad's axes held
     [[maybe_unused]] ph::AxisAsk axis_ask;
-    // A pointer the system cannot stop at an edge: a pen; on X11, where a compositor (the Steam Deck's) sends fingers as
+    // A pointer the system cannot stop at an edge: a pen; on X11, where a compositor (a handheld PC's) sends fingers as
     // a mouse that jumps.
     const char* video_driver = SDL_GetCurrentVideoDriver();
     const bool absolute_driver = video_driver && std::strcmp(video_driver, "x11") == 0;
     bool pen = false;
     // Layout::Auto: the big screen and the small one change places.
     [[maybe_unused]] const auto swap_screens = [&] {
-        if (settings.layout != Layout::Auto || (shared.auto_mode.load() != ph::AutoView::BigSmall && shared.auto_mode.load() != ph::AutoView::Split)) return;
+        if (settings.layout != Layout::Auto || shared.auto_mode.load() != ph::AutoView::BigSmall) return;
         int win_w = 1, win_h = 1;
         SDL_GetWindowSizeInPixels(window, &win_w, &win_h);
         if (ph::views_for(float(win_w), float(win_h), settings.layout, shared.auto_view(), settings.stretch, 0, 1,
@@ -2928,7 +3159,7 @@ int main(int argc, char** argv) {
                     const ph::Binding by = ph::Binding::pad(e.gbutton.button);
                     const ph::Action action = ph::action_of(controls, by);
 #ifndef __ANDROID__
-                    menu.controls.used(true);
+                    menu.controls.used(true), shared.device = 2;
                     menu.by_letter = south_accepts(SDL_GetGamepadFromID(e.gbutton.which));
                     if (menu.open) {  // the menu has the gamepad
                         ph::MenuState ms = menu_state();
@@ -2988,6 +3219,7 @@ int main(int argc, char** argv) {
                     const bool alt = (e.key.mod & SDL_KMOD_ALT) != 0;
 #ifndef __ANDROID__
                     menu.controls.used(false);
+                    shared.device = 1;
                     if (menu.capturing()) {  // a key for an action, and nothing else
                         if (alt || (e.key.mod & SDL_KMOD_GUI)) break;  // (Alt+Tab ...)
                         ph::MenuState ms = menu_state();
@@ -3025,7 +3257,7 @@ int main(int argc, char** argv) {
                 dir = std::abs(y) >= std::abs(x) ? (y < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN)
                                                  : (x < 0 ? SDL_SCANCODE_LEFT : SDL_SCANCODE_RIGHT);
             if (menu.open && !menu.capturing() && dir != stick_nav && dir) {
-                menu.controls.used(true);
+                menu.controls.used(true), shared.device = 2;
                 ph::MenuState ms = menu_state();
                 menu_done(ms, menu.key(SDL_Scancode(dir), ms));
             }
@@ -3037,7 +3269,7 @@ int main(int argc, char** argv) {
             bool pushed = false;
             for (const SDL_GamepadAxis axis : {SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY})
                 pushed |= pad && std::abs(int(SDL_GetGamepadAxis(pad, axis))) > 18000;
-            if (pushed) menu.controls.used(true);
+            if (pushed) menu.controls.used(true), shared.device = 2;
             bool pressed = pushed;
             for (int b = 0; pad && b < SDL_GAMEPAD_BUTTON_COUNT; b++) pressed |= SDL_GetGamepadButton(pad, SDL_GamepadButton(b));
             for (const SDL_GamepadAxis axis : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER})
@@ -3047,7 +3279,9 @@ int main(int argc, char** argv) {
             if (const bool hide = cursor_hide.frame(pressed, at_x, at_y, SDL_GetTicks()); hide == SDL_CursorVisible())
                 hide ? SDL_HideCursor() : SDL_ShowCursor();
             float mouse_x = 0, mouse_y = 0;
-            if (SDL_GetMouseFocus() == window && (SDL_GetMouseState(&mouse_x, &mouse_y) & SDL_BUTTON_LMASK)) menu.controls.used(false);
+            // (a handheld PC's trackpad is a mouse (Steam says which): there it is the stylus, and the gamepad is still what is played with)
+            static const bool s_handheld = SDL_getenv("SteamDeck") != nullptr;
+            if (SDL_GetMouseFocus() == window && (SDL_GetMouseState(&mouse_x, &mouse_y) & SDL_BUTTON_LMASK) && !(s_handheld && pad)) menu.controls.used(false), shared.device = 0;
             shared.pad_play = menu.controls.pad_used();
             const std::array<uint32_t, 2> told{shared.tutorial_told[0].load(), shared.tutorial_told[1].load()};
             if (shared.started.load() == 1 && told != settings.tutorial) {  // (told: not again, whatever happens)
@@ -3132,6 +3366,7 @@ int main(int argc, char** argv) {
             shared.right_y = use ? int(pad_now.axis[SDL_GAMEPAD_AXIS_RIGHTY]) * 1000 / 32767 : 0;
         }
         shared.aim_speed = controls.aim_speed;
+        shared.draw_slow = controls.draw_slow;
         shared.stick_dead = int(std::lround(ph::link_dead_zone(controls.dead_zone) * 1000.0f));
         {
             float sx = float(ph::pad::stick_x.load()) / 1000.0f, sy = float(ph::pad::stick_y.load()) / 1000.0f;
@@ -3204,6 +3439,27 @@ int main(int argc, char** argv) {
                                               settings.stretch, wide_extra, wide_layer, settings.decorated(), settings.console(),
                                               settings.always_both());
 #ifndef __ANDROID__
+        // The mouse's cursor: the game's stylus, as big as its pixels are.
+        if (settings.stylus && shared.showcase.rects.size() >= size_t(kShowcaseSprites)) {
+            const ph::SpriteRect src = shared.showcase.rects[kShPen];
+            const int n = std::clamp(int(std::lround(std::max(views.bottom_shown ? views.bottom.h : 0.0f, views.top_shown ? views.top.h : 0.0f) / 192.0f)), 1, 5);
+            if (n != pen_cursor_n && src.w > 0) {
+                pen_cursor_n = n;
+                std::vector<uint32_t> big(size_t(src.w * n) * size_t(src.h * n));
+                for (int y = 0; y < src.h * n; y++)
+                    for (int x = 0; x < src.w * n; x++)
+                        big[size_t(y) * size_t(src.w * n) + size_t(x)] = shared.showcase.rgba[size_t(src.y + y / n) * size_t(shared.showcase.width) + size_t(src.x + x / n)];
+                SDL_Surface* s = SDL_CreateSurfaceFrom(src.w * n, src.h * n, SDL_PIXELFORMAT_RGBA32, big.data(), src.w * n * 4);
+                SDL_Cursor* c = s ? SDL_CreateColorCursor(s, n * 3 / 2, src.h * n - 1 - n * 3 / 2) : nullptr;  // (its tip)
+                SDL_DestroySurface(s);
+                std::fprintf(stderr, "cursor: the stylus, %dx%d%s\n", src.w * n, src.h * n, c ? "" : ": not made");
+                if (c) {
+                    SDL_SetCursor(c);
+                    if (pen_cursor) SDL_DestroyCursor(pen_cursor);
+                    pen_cursor = c;
+                }
+            }
+        }
         menu.screen = ph::pause_place(views);
         menu.touch = views.bottom_shown ? views.bottom : ph::Rect{};
 #endif

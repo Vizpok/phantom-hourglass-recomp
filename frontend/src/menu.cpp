@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 
 #include "gl_present.hpp"
 
@@ -30,13 +31,21 @@ std::vector<const AchievementView*> filtered_achievements(const AchievementsSnap
     return out;
 }
 
-enum RowId { kScreen, kFrame, kModel, kColor, kMouse, kRenderer, kResolution, kTextures, kFixes, kMotion, kVsync, kPicture, kHdText, kSize, kWide, kFps, kFullscreen, kStick, kAutosave, kLanguage,
+enum RowId { kScreen, kFrame, kModel, kColor, kMouse, kRenderer, kResolution, kTextures, kFixes, kMotion, kVsync, kPicture, kHdText, kSize, kWide, kFps, kFullscreen, kStick, kAutosave, kClock, kLanguage,
              kContinue, kQuit, kRowCount };
 constexpr int kScales[] = {2, 4, 6, 8};
 constexpr int kUsaLanguages[] = {-1, 1, 2, 5};        // Auto, English, French, Spanish (AZEE)
 constexpr int kEurLanguages[] = {-1, 1, 2, 3, 4, 5};  // Auto, English, French, German, Italian, Spanish (AZEP)
 constexpr int kColumns = 4;  // of the save state slots
 constexpr int kMinutes[] = {0, 5, 10, 15, 30};  // between autosaves
+
+// The DS clock's hour as the row shows it: the one chosen, or (Real) the computer's now, where the arrows start from.
+int clock_hour(const MenuState& s) {
+    if (s.clock >= 0) return s.clock;
+    const std::time_t now = std::time(nullptr);
+    const std::tm* local = std::localtime(&now);
+    return local ? local->tm_hour : 12;
+}
 
 }  // namespace
 
@@ -128,6 +137,12 @@ Menu::Geometry Menu::geometry(const MenuState& s, float win_w, float win_h, floa
             if (s.autosave >= kMinutes[i]) chosen = i;
         r[kAutosave] = {tr("Autosave", "Autoguardado"), {off, "5 min", "10 min", "15 min", "30 min"}, chosen,
                         {true, true, true, true, true}, {}, {}};
+    }
+    {
+        // (the hour: the earlier and the later one, either side of it; choosing any of the three sets it)
+        const int hour = clock_hour(s);
+        r[kClock] = {tr("DS clock", "Hora del DS"), {tr("Real", "Real"), "<", std::to_string(hour) + ":00", ">"},
+                     s.clock < 0 ? 0 : 2, {true, true, true, true}, {}, {}};
     }
     {
         const int* codes = s.europe ? kEurLanguages : kUsaLanguages;
@@ -261,6 +276,11 @@ MenuResult Menu::choose(int row, int choice, MenuState& s) {
         case kFullscreen: s.fullscreen = choice == 1; break;
         case kStick: s.stick = choice == 1; break;
         case kAutosave: s.autosave = kMinutes[choice]; break;
+        case kClock: {
+            const int hour = clock_hour(s);
+            s.clock = choice == 0 ? -1 : choice == 1 ? (hour + 23) % 24 : choice == 3 ? (hour + 1) % 24 : hour;
+            break;
+        }
         case kLanguage: s.language = (s.europe ? kEurLanguages : kUsaLanguages)[choice]; break;
         case kContinue: return s.resume_time.empty() ? MenuResult::None : MenuResult::Continue;
         case kQuit: return MenuResult::Quit;
@@ -441,6 +461,11 @@ MenuResult Menu::key(SDL_Scancode key, MenuState& s) {
         }
         return MenuResult::None;
     };
+    // (the DS clock: the arrows an hour earlier and later, from Real too; A or Enter between Real and the hour)
+    if (selected == kClock && (key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_RIGHT))
+        return choose(kClock, key == SDL_SCANCODE_LEFT ? 1 : 3, s);
+    if (selected == kClock && (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_SPACE))
+        return choose(kClock, s.clock < 0 ? 2 : 0, s);
     if (key == SDL_SCANCODE_LEFT) return step(-1);
     if (key == SDL_SCANCODE_RIGHT) return step(1);
     if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_SPACE) {
@@ -659,6 +684,25 @@ void Menu::draw_pause(GlPresenter& gl, const MenuState& s, float win_w, float wi
     const std::string tip = s.layout == Layout::Auto && s.frame != Surround::Ds && !swap.empty() ? swap + tr(": swap screens", ": cambiar pantallas")
                             : controls.pad_used() ? std::string() : tr("Esc: resume", "Esc: continuar");
     float hint = g.text >= 2 ? g.text - 1 : g.text * 0.7f;
+    if (art.device != 0 && !quitting) {  // (keys or a gamepad: its buttons, as the game's caps: move, choose, back)
+        const bool pad = art.device == 2;
+        std::string choose = binding_name(Binding::key(SDL_SCANCODE_RETURN)), away = binding_name(Binding::key(SDL_SCANCODE_ESCAPE));
+        if (pad)
+            for (const int b : {SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_SOUTH}) {
+                const SDL_Scancode k = menu_key_for(b, by_letter);
+                if (k == SDL_SCANCODE_RETURN) choose = binding_name(Binding::pad(b));
+                if (k == SDL_SCANCODE_ESCAPE) away = binding_name(Binding::pad(b));
+            }
+        const std::string names[4] = {"\x81", "\x82", choose, away};
+        const float gap = 4.0f * u, apart = 22.0f * u;
+        float w = 2 * gap + apart;
+        const float cap = std::max(hint, g.text * 0.8f);  // (as big as the foot lets them be)
+        for (const std::string& n : names) w += cap_width(gl, cap, n);
+        float x = std::round(cx - w / 2);
+        const float cy = std::round(p.y + p.h - 34.0f * u);
+        for (int i = 0; i < 4; i++) x += plain_cap(gl, x, cy, cap, names[i], pad) + (i == 1 ? apart : gap);
+        return;
+    }
     hint = std::min(hint, hint * (p.w - 40.0f * u) / std::max(1.0f, gl.rom_text_width(hint, tip)));
     centred(p.y + p.h - 34.0f * u - kBox * hint / 2, hint, tip, kHint);
 }

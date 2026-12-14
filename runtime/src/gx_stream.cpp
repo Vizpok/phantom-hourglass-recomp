@@ -147,6 +147,8 @@ void Streams::on_vblank(bool flushed) {
         if (flushed && check && !scene.start.empty()) check_replay(scene);
         else if (flushed && interpolate && !scene.start.empty()) interpolate_scene(prev_, scene);
     }
+    // The pairing kept for the next pair has seen this scene, or it goes: its address may be a freed scene's.
+    if (pairs_.b != scene.entries.data() || pairs_.nb != scene.entries.size()) pairs_ = {};
     if (display_rate || interpolate) {  // (interpolate: the texture matrices' previous step, gx_match.cpp blend)
         older_ = std::move(prev_);
         have_older_ = have_prev_ && prev_flushed_;
@@ -203,6 +205,7 @@ void Streams::replay(const Scene& scene, const std::vector<Entry>& entries) {
 void Streams::reset() {
     restore_pending_ = have_prev_ = have_older_ = prev_flushed_ = false;
     later_blends_.clear();
+    pairs_ = {};
     done_.clear();
     current_ = {};
     prev_ = {};
@@ -246,8 +249,7 @@ void Streams::interpolate_scene(const Scene& prev, const Scene& scene) {
     const int first = fill ? 1 : gap - 1;
     later_blends_.clear();
     std::vector<Entry> entries = scene.entries;
-    Pairs pairs;  // (the blends of this pair of scenes pair the same chunks)
-    const Blend b = blend(prev.entries, scene.entries, entries, first, gap, &pairs);
+    const Blend b = blend(prev.entries, scene.entries, entries, first, gap, &pairs_);
     cuts_ += b.cut;
     snapped_ += int(b.snapped);
     camera_unaligned_ += b.camera_unaligned;
@@ -259,7 +261,7 @@ void Streams::interpolate_scene(const Scene& prev, const Scene& scene) {
     }
     for (int k = first + 1; k < gap; k++) {
         std::vector<Entry> later = scene.entries;
-        if (blend(prev.entries, scene.entries, later, k, gap, &pairs).blended)
+        if (blend(prev.entries, scene.entries, later, k, gap, &pairs_).blended)
             later_blends_.push_back(std::move(later));
     }
     replay(scene, entries);

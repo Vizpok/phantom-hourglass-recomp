@@ -59,6 +59,7 @@ struct State {
     bool asked = false;        // a talk waits for one of its choices
     bool at_sea = false;       // on the ship
     uint64_t view_frame = 0;   // the sea's view was last looked at
+    uint16_t view_yaw = 0;     // how the camera is turned (a boss's arena turns it round Link): the stick's way is the screen's
     bool link_known = false;
     uint64_t link_frame = 0;
     int link_x = 0, link_y = 0;
@@ -66,8 +67,10 @@ struct State {
     bool carrying = false;
     int item = -1;
     bool item_out = false;
+    bool caught = false;  // (the grappling hook has caught something)
     bool left_side = false;    // the next slash's side
     uint64_t slash_frame = 0;
+    uint64_t away_since = 0, away_last = 0;  // (the stick pushed away from a post Link stands on: since when)
     bool pushed = false;       // the stick, last frame
     bool ours = false;         // Link goes to what Act or Target chose
     bool drag = false;         // what Act grabbed is in Link's hands while Act is held
@@ -79,6 +82,10 @@ struct State {
     float lock_far = 0;
     uint16_t lock_angle = 0;
     bool lock_seen = false;
+    bool lock_hammer = false;  // what he is locked on to is the hammer's (Eox: a red bolt, or a catapult)
+    float hammer_far = 0;      // and how far the hammer is from it (0: as near as it will get)
+    uint32_t hammer_was[3] = {};
+    int hammer_still = 0;
     int lock_x = 0, lock_y = 0, lock_top = 0;
     bool faced = false;        // Link looks at it (ph_direct_face), though he walks another way
     uint16_t face = 0, walk = 0;
@@ -90,6 +97,8 @@ struct State {
     bool near_thing = false, near_enemy = false;
     uint64_t looked = 0;
     uint64_t rub_asked = 0;    // the frame the game last asked whether the stylus rubs
+    uint64_t drag_asked = 0;   // and what is grabbed, pushed or pulled (a statue's: while Link holds it)
+    int let_go_tap = 0;        // frames of a tap on the ground by Link: a statue held lets go of it
     int items = 0;             // the items to turn to still
     uint64_t items_frame = 0;
 } g;
@@ -159,8 +168,11 @@ bool on_foot(NtrCpu* c) {
 
 bool pushed() { return g.in.on && speed_of(g.in.x, g.in.y, g.in.dead) != 0; }
 
+// Where the stick points, in the game's world: on the screen, turned as the camera is (PlayerControl's own way with the
+// stylus, func_ov000_020b7924: the camera's yaw and the touch's angle, added).
+uint16_t stick_angle() { return uint16_t(angle_of(g.in.x, g.in.y) + g.view_yaw); }
 // The way Link is to look: where the stick points, else where he does; an attack goes to what he is locked on to.
-uint16_t aim(NtrCpu* c) { return pushed() ? angle_of(g.in.x, g.in.y) : ntr_rd16(c, kPlayerAngle); }
+uint16_t aim(NtrCpu* c) { return pushed() ? stick_angle() : ntr_rd16(c, kPlayerAngle); }
 uint16_t aim_attack(NtrCpu* c) { return g.locked ? g.lock_angle : aim(c); }
 
 struct Around {
@@ -249,7 +261,63 @@ bool pick_tile(NtrCpu* c, uint32_t control, uint16_t& tile, float& best) {
 
 // The lock-on: whom, where that is, and whether it still is.
 bool actor_there(NtrCpu* c, uint32_t a) { return main_ram(a) && ntr_rd8(c, a + kAlive) != 0; }
+// Eox (Goron Island's boss) is beaten with the hammer: on one of the four catapults on the floor it sends Link up beside
+// him, and from up there the hammer flies to his red bolts. Both are actors of a kind of their own; the bolts are up on him.
+constexpr uint32_t kHammerPoint = 7, kEoxCourse = 47;
+bool at_eox(NtrCpu* c) {
+    const uint32_t map = ntr_rd32(c, kMapManager), course = main_ram(map) ? ntr_rd32(c, map) : 0;
+    return main_ram(course) && ntr_rd32(c, course) == kEoxCourse;
+}
+bool bolt(NtrCpu* c, uint32_t a) { return units(ntr_rd32(c, a + kPos + 4)) > 1.5f; }  // (a catapult: on the floor)
+// Where a place is on the touch screen; false: not on it.
+bool on_screen(NtrCpu* c, uint32_t pos, int& x, int& y) {
+    Guest guest(c);
+    const uint32_t scene = ntr_rd32(c, kCamera), camera = main_ram(scene) ? guest.call(kCameraOf, scene) : 0;
+    if (!main_ram(camera)) return false;
+    const uint32_t vec = guest.scratch(0), px = guest.scratch(0x10), py = guest.scratch(0x14);
+    for (uint32_t k = 0; k < 12; k += 4) ntr_wr32(c, vec + k, ntr_rd32(c, pos + k));
+    guest.fifth(0);
+    if (!guest.call(kProject, camera, vec, px, py)) return false;
+    x = int(int32_t(ntr_rd32(c, px))), y = int(int32_t(ntr_rd32(c, py)));
+    return x >= 0 && x < 256 && y >= 0 && y < 192;
+}
+bool hammer_point_there(NtrCpu* c, uint32_t a) {
+    int x, y;
+    return actor_there(c, a) && ntr_rd32(c, a + kKind) == kHammerPoint && ntr_rd8(c, a + kVisible) && on_screen(c, a + kPos, x, y);
+}
+// Any of the bolts to be seen (`other`: not the last one, if there is another); none, the nearest catapult.
+bool look_for_hammer_point(NtrCpu* c, bool other) {
+    const uint32_t manager = ntr_rd32(c, kActorManager);
+    if (!main_ram(manager)) return false;
+    const uint32_t list = ntr_rd32(c, manager + 0x10), count = ntr_rd32(c, manager + 4);
+    if (!main_ram(list) || count > 1024) return false;
+    std::vector<uint32_t> bolts;
+    uint32_t last = 0, catapult = 0;
+    float nearest = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t a = ntr_rd32(c, list + i * 4);
+        if (!hammer_point_there(c, a)) continue;
+        if (bolt(c, a)) {
+            if (ntr_rd32(c, a + kRef) == g.lock_ref[0] && ntr_rd32(c, a + kRef + 4) == g.lock_ref[1]) last = a;
+            bolts.push_back(a);
+        } else {
+            const Around at = around(c, a + kPos, 0);
+            const float far = std::hypot(at.forward, at.side);
+            if (!catapult || far < nearest) catapult = a, nearest = far;
+        }
+    }
+    if (other && last && bolts.size() > 1) bolts.erase(std::find(bolts.begin(), bolts.end(), last));
+    static uint32_t seed = 0x2545F491u;
+    seed = seed * 1664525u + 1013904223u + uint32_t(g.frame);
+    const uint32_t found = bolts.empty() ? catapult : bolts[(seed >> 8) % bolts.size()];
+    if (!found) return false;
+    g.lock_ref[0] = ntr_rd32(c, found + kRef), g.lock_ref[1] = ntr_rd32(c, found + kRef + 4);
+    g.lock_hammer = true;
+    return true;
+}
 bool look_for_lock(NtrCpu* c, bool other) {
+    if (at_eox(c)) return look_for_hammer_point(c, other);
+    g.lock_hammer = false;
     const uint32_t manager = ntr_rd32(c, kActorManager);
     if (!main_ram(manager)) return false;
     const uint32_t list = ntr_rd32(c, manager + 0x10), count = ntr_rd32(c, manager + 4);
@@ -293,7 +361,11 @@ void keep_lock(NtrCpu* c) {
         if (g.locked && actor_there(c, g.lock_actor)) {
             const Around at = around(c, g.lock_actor + kPos, 0);  // (forward: down the screen; side: to the right)
             g.lock_far = std::hypot(at.forward, at.side);
-            if (g.lock_far < kLockLost && std::abs(at.height) < 3.5f) {
+            const bool keep = g.lock_hammer ? hammer_point_there(c, g.lock_actor) : g.lock_far < kLockLost && std::abs(at.height) < 3.5f;
+            if (keep && g.lock_hammer && tries == 0 && !bolt(c, g.lock_actor) && look_for_hammer_point(c, false) &&
+                (ntr_rd32(c, g.lock_actor + kRef) != g.lock_ref[0] || ntr_rd32(c, g.lock_actor + kRef + 4) != g.lock_ref[1]))
+                continue;  // (on a catapult, and a bolt came to be seen: Link went up)
+            if (keep) {
                 if (g.lock_far > 0.05f) g.lock_angle = angle_of(at.side, at.forward);
                 break;
             }
@@ -306,7 +378,7 @@ void keep_lock(NtrCpu* c) {
     if (!main_ram(scene)) return;
     const uint32_t camera = guest.call(kCameraOf, scene);
     if (!main_ram(camera)) return;
-    for (const float up : {0.45f, 1.35f}) {
+    for (const float up : {g.lock_hammer ? 0.0f : 0.45f, 1.35f}) {  // (the hammer's: right on it)
         ntr_wr32(c, vec, ntr_rd32(c, g.lock_actor + kPos));
         ntr_wr32(c, vec + 4, ntr_rd32(c, g.lock_actor + kPos + 4) + q20(up));
         ntr_wr32(c, vec + 8, ntr_rd32(c, g.lock_actor + kPos + 8));
@@ -316,6 +388,25 @@ void keep_lock(NtrCpu* c) {
         else g.lock_top = int(int32_t(ntr_rd32(c, y)));
     }
     g.lock_seen = true;
+    g.hammer_far = 0;
+    if (!g.lock_hammer) return;
+    const uint32_t list = ntr_rd32(c, actors + 0x10), count = ntr_rd32(c, actors + 4);  // (the hammer: Ciela, "NAVI", flies it)
+    for (uint32_t i = 0; main_ram(list) && i < count && i < 1024; i++) {
+        const uint32_t a = ntr_rd32(c, list + i * 4);
+        if (!main_ram(a) || ntr_rd32(c, a + 4) != 0x4E415649u) continue;
+        float far = 0, moved = 0;  // (a catapult: from above it, the hammer flies over the floor; a bolt: to it)
+        for (uint32_t k = 0; k < 12; k += 4) {
+            const uint32_t at = ntr_rd32(c, a + kPos + k);
+            if (k != 4 || bolt(c, g.lock_actor)) far += std::pow(units(at - ntr_rd32(c, g.lock_actor + kPos + k)), 2.0f);
+            moved += std::pow(units(at - g.hammer_was[k / 4]), 2.0f);
+            g.hammer_was[k / 4] = at;
+        }
+        // (it flies some 1.5 a frame; hardly moving, it is where it will go: stopped short by something in its way, or over a
+        // bolt, which it follows as he moves)
+        g.hammer_still = moved < 0.01f ? g.hammer_still + 1 : 0;
+        g.hammer_far = g.hammer_still >= 2 ? 0 : std::sqrt(far);
+        break;
+    }
 }
 
 // The items: turned to the next one, as its bar does when one is tapped there.
@@ -399,8 +490,10 @@ void set_release(bool europe) { g_ov0 = europe ? 0u : 0x60u; }
 void frame(const Input& in) {
     g.frame++;
     g.moves.frame();
-    const bool was = g.in.on;
+    const bool was = g.in.on, held = g.in.act_held;
     g.in = in;
+    // (a statue held, still, lets go only of a stylus put down elsewhere: Act let go is that)
+    if (held && !in.act_held && g.frame - g.drag_asked < 10) g.let_go_tap = 3;
     if (in.items) g.items = std::clamp(g.items + in.items, -6, 6), g.items_frame = g.frame;
     if (!in.on) {
         if (was) g.moves.clear();
@@ -423,11 +516,15 @@ const std::vector<ChestMark>& chests() {
 }
 bool at_sea() { return g.at_sea && hooked(); }
 bool carrying() { return g.carrying; }
+bool let_go_tap() { return g.let_go_tap > 0 && g.let_go_tap--; }
 bool near_thing() { return g.near_thing && hooked(); }
 bool near_enemy() { return g.near_enemy && hooked(); }
 bool rubbing() { return g.in.on && g.rub_asked != 0 && g.frame - g.rub_asked < 12; }
 int item_at_hand() { return g.item; }
 bool item_out() { return g.item_out && hooked(); }
+bool hook_caught() { return g.caught && hooked(); }
+bool hammer_locked() { return g.locked && g.lock_seen && g.lock_hammer && hooked(); }
+bool hammer_going() { return g.locked && g.lock_seen && g.lock_hammer && g.hammer_far > 0.8f && hooked(); }
 bool locked_at(int& x, int& y, int& top) {
     if (!g.locked || !g.lock_seen || !hooked()) return false;
     x = g.lock_x, y = g.lock_y, top = g.lock_top;
@@ -466,6 +563,8 @@ extern "C" void ph_direct_frame(NtrCpu* c) {
     {
         Guest guest(c);
         g.at_sea = guest.call(kPlace, ntr_rd32(c, kGame)) == 2;
+        const uint32_t scene = ntr_rd32(c, kCamera), camera = main_ram(scene) ? guest.call(kCameraOf, scene) : 0;
+        g.view_yaw = main_ram(camera) ? ntr_rd16(c, camera + kYaw) : 0;
     }
     g.control = ntr_rd8(c, control + kMayMove) != 0 && takes_orders(c, control);
     g.asked = !g.control && choices(c) > 0;
@@ -485,6 +584,12 @@ extern "C" void ph_direct_frame(NtrCpu* c) {
     const uint32_t items = ntr_rd32(c, kItemManager);
     // (ItemManager::GetEquippedItem: the one it is made to have, else the one at hand)
     g.item = main_ram(items) ? int(int32_t(ntr_rd32(c, items + 8) != kNoRef ? ntr_rd32(c, items + 8) : ntr_rd32(c, items))) : -1;
+    // (the grappling hook, EquipRope: ItemManager's equips, its sixth; its rope, a ref. The rope's two ends, at +0x18 and
+    // +0x34, each with how it is, +0x16: 4 thrown, 2 fast to something. Only the first fast: he holds the rope, stretched.
+    // Both: it is tied, post to post, and his hands are free: the button is let go.)
+    constexpr uint32_t kEquips = 0xAC, kHook = 6, kRope = 0x10, kOtherEnd = 0x34 + 0x16, kFast = 2;
+    const uint32_t equips = main_ram(items) ? ntr_rd32(c, items + kEquips) : 0, hook = main_ram(equips) ? ntr_rd32(c, equips + kHook * 4) : 0;
+    g.caught = g.item == int(kHook) && g.item_out && main_ram(hook) && ntr_rd32(c, hook + kRope) != kNoRef && ntr_rd8(c, hook + kOtherEnd) != kFast;
 
     {
         Guest guest(c);
@@ -530,10 +635,25 @@ extern "C" void ph_direct_frame(NtrCpu* c) {
     if (!g.in.act_held) g.drag = false;
 }
 
+// PlayerControl::UpdateAimWorld(Vec3p* aim): where the hammer is to fly, the stylus's (on the floor; at Eox, on him).
+// Locked on to one of the hammer's (Eox): there, while the stylus is down. (Its mAimWorld, +0xBC, kept the same.)
+extern "C" int ph_direct_aim_world(NtrCpu* c) {
+    // (A bolt: the game's own, from the stylus on it, is on him where it is to be seen, not inside him.)
+    if (!g.in.on || !g.locked || !g.lock_hammer || !actor_there(c, g.lock_actor) || bolt(c, g.lock_actor)) return 0;
+    const uint32_t control = c->r[0], aim = c->r[1];
+    if (int16_t(ntr_rd16(c, control + 0x60)) < 0) return 0;  // (the stylus up: its mTouchDuration)
+    for (uint32_t k = 0; k < 12; k += 4) {
+        const uint32_t v = ntr_rd32(c, g.lock_actor + kPos + k);
+        ntr_wr32(c, aim + k, v), ntr_wr32(c, control + 0xBC + k, v);
+    }
+    c->r[0] = 1;
+    return 1;
+}
+
 // PlayerControl::GetTouchAngle(): the way Link is to go.
 extern "C" int ph_direct_angle(NtrCpu* c) {
     if (!pushed() || g.at_sea) return 0;
-    c->r[0] = uint32_t(int32_t(int16_t(angle_of(g.in.x, g.in.y))));
+    c->r[0] = uint32_t(int32_t(int16_t(stick_angle())));
     return 1;
 }
 
@@ -542,7 +662,7 @@ extern "C" int ph_direct_speed(NtrCpu* c) {
     if (!pushed() || g.at_sea) return 0;
     if (!takes_orders(c, c->r[0])) return 0;
     uint32_t v = speed_of(g.in.x, g.in.y, g.in.dead);
-    if (g.locked && apart(angle_of(g.in.x, g.in.y), g.lock_angle) > 0x2800) v = v * 4 / 5;  // (sideways and back: not at a run)
+    if (g.locked && apart(stick_angle(), g.lock_angle) > 0x2800) v = v * 4 / 5;  // (sideways and back: not at a run)
     c->r[0] = v;
     return 1;
 }
@@ -730,13 +850,25 @@ extern "C" int ph_direct_let_go(NtrCpu* c) {
     return 1;
 }
 
+// PlayerControl::func_ov00_020b13c4(): the stylus held away from Link for a while. Standing on a post (LinkStateFollow),
+// it is how he jumps down from it, the way it points: the stick, pushed some frames. (A push to the next post hops.)
+extern "C" int ph_direct_away(NtrCpu* c) {
+    if (!pushed() || g.at_sea) return 0;
+    if (!takes_orders(c, c->r[0])) return 0;
+    if (g.frame - g.away_last > 6) g.away_since = g.frame;  // (it is asked every few frames)
+    g.away_last = g.frame;
+    c->r[0] = g.frame - g.away_since >= 8 ? 1 : 0;
+    return 1;
+}
+
 // PlayerControl::func_ov00_020b0778(Vec3p* at, u32 angle, q20* out): what is grabbed is pushed (1), pulled (-1) or just
 // held (0) along its angle.
 extern "C" int ph_direct_drag(NtrCpu* c) {
+    g.drag_asked = g.frame;
     if (!g.in.on || !g.drag || !g.in.act_held) return 0;
     uint32_t way = 0;
     if (pushed()) {
-        const int d = apart(angle_of(g.in.x, g.in.y), uint16_t(c->r[2]));
+        const int d = apart(stick_angle(), uint16_t(c->r[2]));
         if (d < 0x2800) way = 0x1000;
         else if (d > 0x5800) way = uint32_t(-0x1000);
     }
@@ -744,3 +876,4 @@ extern "C" int ph_direct_drag(NtrCpu* c) {
     c->r[0] = 1;
     return 1;
 }
+

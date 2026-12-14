@@ -189,6 +189,61 @@ void draw_cap(GlPresenter& gl, float x, float cy, float scale, const std::string
     key_cap(gl, {x, cy - kBox * scale / 2, key_width(gl, scale, name), kBox * scale}, scale, name, cap_of(b), lit ? Look::Lit : Look::Plain);
 }
 
+float plain_cap(GlPresenter& gl, float x, float cy, float scale, const std::string& name, bool pad) {
+    const float w = key_width(gl, scale, name);
+    key_cap(gl, {x, cy - kBox * scale / 2, w, kBox * scale}, scale, name, Cap{pad, 0}, Look::Plain);
+    return w;
+}
+
+namespace {
+// The DS's picture for a name, the font's character for it (0x90-0x96: A, B, X, Y, L, R, the cross); 0: none.
+// (PlayStation's names are of other buttons: "X" there is the cross.)
+int ds_picture(const std::string& name, bool pad) {
+    if (!pad || g_pad_style.load() == PadStyle::PlayStation) return name == "\x83" || name == "\x84" ? 0x96 : 0;
+    static const std::pair<const char*, int> kNames[] = {{"A", 0x90}, {"B", 0x91}, {"X", 0x92}, {"Y", 0x93}, {"L", 0x94}, {"LB", 0x94},
+                                                         {"R", 0x95}, {"RB", 0x95}, {"\x83", 0x96}, {"\x84", 0x96}};
+    for (const auto& [n, c] : kNames)
+        if (name == n) return c;
+    return 0;
+}
+constexpr uint32_t kDsFace = 0xFFF2F2F0, kDsInk = 0xFF3A4048, kDsLit = 0xFFFFC828;
+}  // namespace
+
+float ds_cap_width(const GlPresenter& gl, float scale, const std::string& name, bool pad) {
+    const float n = std::max(1.0f, std::round(scale * kBox / 11.0f));  // (the pictures: 11 of the font's pixels)
+    if (ds_picture(name, pad)) return 13.0f * n;  // (and its ink round it)
+    return std::round(std::max(kBox * scale, width(gl, scale, name) + 9.0f * scale));
+}
+
+float ds_cap(GlPresenter& gl, float x, float cy, float scale, const std::string& name, bool pad) {
+    x = std::round(x), cy = std::round(cy);
+    if (const int c = ds_picture(name, pad)) {
+        const float n = std::max(1.0f, std::round(scale * kBox / 11.0f)), y = cy - std::round(8.5f * n);  // (rows 3-13 of 16)
+        x += n;  // (its ink's line, to the left)
+        const std::string s(1, char(c));
+        gl.rom_text(x, y + 2 * n, n, s, 0x90000000);  // (its shade, and round it a line of ink, as the DS's own are)
+        for (const auto& [dx, dy] : {std::pair{-1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, -1.0f}, {0.0f, 1.0f}})
+            gl.rom_text(x + dx * n, y + dy * n, n, s, kDsInk);
+        // under the letter, which is a hole in the picture, its ink: a box inside its round
+        if (c <= 0x93) gl.fill({x + 2 * n, y + 4 * n, 7 * n, 9 * n}, kDsInk);
+        else if (c <= 0x95) gl.fill({x + 4 * n, y + 6 * n, 5 * n, 6 * n}, kDsInk);
+        gl.rom_text(x, y, n, s, kDsFace);
+        if (c == 0x96) {  // the cross: its middle, and the arm that is meant lit
+            gl.fill({x + 5 * n, y + 8 * n, n, n}, kDsInk);
+            gl.fill({x + (name == "\x83" ? 0.0f : 7.0f) * n, y + 7 * n, 4 * n, 3 * n}, kDsLit);
+        }
+        return 13.0f * n;
+    }
+    const float w = ds_cap_width(gl, scale, name, pad), h = std::round(kBox * scale), top = cy - std::round(h / 2);
+    const float n = std::max(1.0f, std::round(scale)), rim = std::max(1.0f, std::round(scale * 0.5f));
+    cut(gl, {x, top + n, w, h}, n, 3, 0xA0000000);
+    cut(gl, {x, top, w, h}, n, 3, kDsInk);
+    cut(gl, {x + rim, top + rim, w - 2 * rim, h - 2 * rim}, n, 3, kDsFace);
+    const float s = fitted(gl, scale, name, w - 5.0f * scale);
+    put(gl, x + (w - width(gl, s, name)) / 2, cy - kMiddle * s, s, name, kDsInk);
+    return w;
+}
+
 namespace {
 // ---- names ----------------------------------------------------------------------------------------------------------
 const std::string kUpDown[] = {"\x81", "\x82", "\x83", "\x84"};
@@ -433,7 +488,8 @@ constexpr Line kDirectLines[] = {
     head_line(3), act_line(Action::Pause), act_line(Action::Settings), act_line(Action::SaveState),
     act_line(Action::LoadState), act_line(Action::Continue), act_line(Action::FastForward),
     head_line(4), act_line(Action::Fullscreen), act_line(Action::Smooth), act_line(Action::Fps), act_line(Action::Shot),
-    head_line(5), help_line(ControlsPage::kMovement), help_line(ControlsPage::kAimSpeed), help_line(ControlsPage::kDeadZone), help_line(ControlsPage::kMic),
+    head_line(5), help_line(ControlsPage::kMovement), help_line(ControlsPage::kAimSpeed), help_line(ControlsPage::kDrawSlow),
+    help_line(ControlsPage::kDeadZone), help_line(ControlsPage::kMic),
     help_line(ControlsPage::kFastForward), help_line(ControlsPage::kMouse), help_line(ControlsPage::kTutorial), help_line(ControlsPage::kRestore)};
 // Whether the left stick moves Link.
 bool analog(const MenuState& s) { return s.stick || s.controls.direct; }
@@ -579,6 +635,8 @@ ControlsPage::Choices ControlsPage::help(int what, const MenuState& s) const {
             return {tr("Aiming speed", "Velocidad al apuntar"),
                     {tr("Slowest", "Muy lenta"), tr("Slow", "Lenta"), "Normal", tr("Fast", "Rápida"), tr("Fastest", "Muy rápida")}, 5,
                     std::clamp(s.controls.aim_speed, 0, 4)};
+        case kDrawSlow:  // (the game slowed while the pointer draws: as fast a stroke for it as a stylus's)
+            return {tr("Hourglass time", "Tiempo del reloj"), {off, "x2", "x3", "x4"}, 4, std::clamp(s.controls.draw_slow, 0, 3)};
         case kMic: return {tr("Shout and blow", "Gritar y soplar"), {hold, toggle}, 2, s.controls.mic_toggle ? 1 : 0};
         case kFastForward: return {tr("Fast-forward", "Avance rápido"), {hold, toggle}, 2, s.controls.ff_toggle ? 1 : 0};
         case kMouse:
@@ -607,6 +665,7 @@ ControlsPage::Result ControlsPage::choose_help(int what, int choice, MenuState& 
         case kStick: s.stick = choice == 1; break;
         case kDeadZone: s.controls.dead_zone = choice; break;
         case kAimSpeed: s.controls.aim_speed = choice; break;
+        case kDrawSlow: s.controls.draw_slow = choice; break;
         case kMic: s.controls.mic_toggle = choice == 1; break;
         case kFastForward: s.controls.ff_toggle = choice == 1; break;
         case kMouse: s.mouse = choice; break;

@@ -61,6 +61,7 @@ constexpr Named kAxes[] = {{0, "left_x-"}, {1, "left_x+"}, {2, "left_y-"}, {3, "
 constexpr const char* kDeadZones[] = {"small", "normal", "large", "largest"};
 constexpr const char* kHold[] = {"hold", "toggle"};
 constexpr const char* kAimSpeedIds[] = {"slowest", "slow", "normal", "fast", "fastest"};
+constexpr const char* kDrawSlowIds[] = {"off", "x2", "x3", "x4"};
 
 template <size_t N>
 const char* id_of(const Named (&names)[N], int code) {
@@ -481,6 +482,11 @@ bool take_line(Controls& c, const std::string& raw) {
         if (n >= 0) c.aim_speed = n;
         return n >= 0;
     }
+    if (k == "draw_slow") {
+        const int n = choice(kDrawSlowIds);
+        if (n >= 0) c.draw_slow = n;
+        return n >= 0;
+    }
     if (k == "dead_zone") {
         const int n = choice(kDeadZones);
         if (n >= 0) c.dead_zone = n;
@@ -537,6 +543,7 @@ void write_controls(std::ostream& out, const Controls& c, const std::vector<std:
     if (c.mic_toggle) out << "mic=" << kHold[1] << "\n";
     if (c.ff_toggle) out << "fast_forward=" << kHold[1] << "\n";
     if (c.aim_speed != defaults.aim_speed) out << "aim_speed=" << kAimSpeedIds[std::clamp(c.aim_speed, 0, 4)] << "\n";
+    if (c.draw_slow != defaults.draw_slow) out << "draw_slow=" << kDrawSlowIds[std::clamp(c.draw_slow, 0, 3)] << "\n";
     if (c.dead_zone != defaults.dead_zone) out << "dead_zone=" << kDeadZones[std::clamp(c.dead_zone, 0, 3)] << "\n";
 }
 

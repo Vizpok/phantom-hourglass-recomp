@@ -38,6 +38,9 @@ bool in_control();
 bool link_at(int& x, int& y, uint16_t& angle);
 // What he is locked on to: where it is on the touch screen (its middle, and its top). False: nothing.
 bool locked_at(int& x, int& y, int& top);
+// Locked on to one of the hammer's (Eox: a red bolt, a catapult), and the hammer is not there yet: the stylus stays down.
+bool hammer_going();
+bool hammer_locked();  // (the same, wherever it is)
 // Something to act on before him; an enemy (Input::look).
 bool near_thing();
 bool near_enemy();
@@ -55,12 +58,16 @@ const std::vector<ChestMark>& chests();
 bool at_sea();
 // Link has something in his hands.
 bool carrying();
+// Act let go of a statue Link holds: a tap on the ground just under him, for these frames (how the stylus lets go).
+bool let_go_tap();
 // The game waits for the stylus to rub: something holds him.
 bool rubbing();
 // The item he has at hand (the game's number, -1 for none).
 int item_at_hand();
 // He has it out, to be used.
 bool item_out();
+// The grappling hook, out, has caught something: the rope is stretched.
+bool hook_caught();
 
 void set_release(bool europe);
 

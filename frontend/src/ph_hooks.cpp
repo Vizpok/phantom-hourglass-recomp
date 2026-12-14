@@ -10,6 +10,7 @@ extern "C" int ph_direct_rub(NtrCpu* c);
 extern "C" int ph_direct_fast(NtrCpu* c);
 extern "C" int ph_direct_hands(NtrCpu* c);
 extern "C" int ph_direct_angle(NtrCpu* c);
+extern "C" int ph_direct_aim_world(NtrCpu* c);
 extern "C" int ph_direct_speed(NtrCpu* c);
 extern "C" int ph_direct_attack(NtrCpu* c);
 extern "C" int ph_direct_roll(NtrCpu* c);
@@ -18,6 +19,7 @@ extern "C" int ph_direct_throw(NtrCpu* c);
 extern "C" int ph_direct_put(NtrCpu* c);
 extern "C" int ph_direct_let_go(NtrCpu* c);
 extern "C" int ph_direct_drag(NtrCpu* c);
+extern "C" int ph_direct_away(NtrCpu* c);
 
 #include <atomic>
 #include <cstdint>
@@ -139,6 +141,7 @@ void* find_hook(const char* name) {
         {"ph_mic_loud", reinterpret_cast<void*>(&ph_mic_loud)},
         {"ph_direct_hands", reinterpret_cast<void*>(&ph_direct_hands)},
         {"ph_direct_angle", reinterpret_cast<void*>(&ph_direct_angle)},
+        {"ph_direct_aim_world", reinterpret_cast<void*>(&ph_direct_aim_world)},
         {"ph_direct_speed", reinterpret_cast<void*>(&ph_direct_speed)},
         {"ph_direct_attack", reinterpret_cast<void*>(&ph_direct_attack)},
         {"ph_direct_roll", reinterpret_cast<void*>(&ph_direct_roll)},
@@ -147,6 +150,7 @@ void* find_hook(const char* name) {
         {"ph_direct_put", reinterpret_cast<void*>(&ph_direct_put)},
         {"ph_direct_let_go", reinterpret_cast<void*>(&ph_direct_let_go)},
         {"ph_direct_drag", reinterpret_cast<void*>(&ph_direct_drag)},
+        {"ph_direct_away", reinterpret_cast<void*>(&ph_direct_away)},
     };
     for (const auto& h : kHooks)
         if (std::strcmp(h.name, name) == 0) return h.fn;

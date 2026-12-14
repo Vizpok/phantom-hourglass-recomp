@@ -2,8 +2,10 @@
 // unit tested on its own (tests/test_gx.cpp).
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -15,9 +17,25 @@ struct Entry {
     uint32_t param;
 };
 
-// Parameters each GX command takes (0 for unknown opcodes).
-int param_count(uint8_t op);
-inline int entry_count(uint8_t op) { return param_count(op) > 1 ? param_count(op) : 1; }
+// Parameters each GX command takes (0 for unknown opcodes). (A table: blending walks every command of a scene several
+// times.)
+inline constexpr std::array<uint8_t, 256> kParamCounts = [] {
+    std::array<uint8_t, 256> n{};
+    for (int op : {0x10, 0x12, 0x13, 0x14, 0x20, 0x21, 0x22, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x30, 0x31,
+                   0x32, 0x33, 0x40, 0x50, 0x60, 0x72})
+        n[size_t(op)] = 1;
+    n[0x16] = n[0x18] = 16;
+    n[0x17] = n[0x19] = 12;
+    n[0x1A] = 9;
+    n[0x1B] = n[0x1C] = 3;
+    n[0x23] = 2;
+    n[0x34] = 32;
+    n[0x70] = 3;
+    n[0x71] = 2;
+    return n;
+}();
+inline int param_count(uint8_t op) { return kParamCounts[op]; }
+inline int entry_count(uint8_t op) { return kParamCounts[op] > 1 ? kParamCounts[op] : 1; }
 inline bool is_matrix_op(uint8_t op) { return op >= 0x10 && op <= 0x1C; }
 // Commands that load or multiply a matrix with parameters from the stream (what interpolation blends).
 inline bool is_matrix_param_op(uint8_t op) { return op >= 0x16 && op <= 0x1C; }
@@ -51,6 +69,7 @@ std::vector<std::pair<size_t, size_t>> paired_chunks(const std::vector<Entry>& a
 // element-wise (the camera so that its rounding moves nothing it looks at: its translation from its eye). Matrix commands that jumped are left as they are in `b`; if the camera jumped, nothing is blended and
 // `cut` is set.
 // Which chunks of two scenes blend() pairs (indices into ca and cb), as worked out for the scenes at a and b.
+struct SceneInfo;  // what blend() works out of one scene on its own: its matrix modes, chunks and where they are
 struct Pairs {
     const Entry* a = nullptr;
     const Entry* b = nullptr;
@@ -58,6 +77,8 @@ struct Pairs {
     std::vector<Chunk> ca, cb;
     std::vector<std::pair<size_t, size_t>> pairs;
     size_t reordered = 0;
+    // The two scenes' own (sb is the next pair's sa, when the next scene comes and b is its `a`: kept for it).
+    std::shared_ptr<const SceneInfo> sa, sb;
 };
 
 struct Blend {
@@ -77,7 +98,9 @@ struct Blend {
 //
 // `pairs`: which chunks pair up does not depend on the fraction; pass the same Pairs to the blends of one pair of
 // scenes to work it out once (it is worked out again when the scenes are not the ones it was worked out for, told by
-// their address and size: give a fresh one to other scenes).
+// their address and size). Kept for the next pair, whose `a` is this pair's `b` (the same vector, moved: the same
+// address), it works out only the new scene. So a Pairs given to scenes one after another must have seen each of them:
+// one that missed a scene is cleared (a freed scene's address may come back with another scene in it).
 Blend blend(const std::vector<Entry>& a, const std::vector<Entry>& b, std::vector<Entry>& out, int num, int den,
             Pairs* pairs = nullptr);
 

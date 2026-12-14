@@ -79,6 +79,7 @@ private:
     uint32_t real_count_ = 0, real_bank_ = 0;
     bool restore_pending_ = false;
     std::vector<std::vector<Entry>> later_blends_;  // fill: the next frames' blends of the latest scene, one per VBlank
+    Pairs pairs_;  // the latest pair of scenes' pairing, kept for the next pair (see blend): seen every scene, or cleared
 
     // Statistics since the last report.
     std::string pattern_;

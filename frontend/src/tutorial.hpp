@@ -18,6 +18,8 @@ public:
         Touch, Screens, NewWay,
         // Either.
         HoldStart,
+        // The new way's, at the treasure hunt's crane (after the others: what was told before keeps its bits).
+        Crane,
         Count
     };
     static constexpr uint32_t bit(Step s) { return 1u << int(s); }
@@ -30,6 +32,7 @@ public:
         bool item = false, items = false;  // one at hand, several
         bool bomb = false;        // the one at hand is the bombs
         bool at_sea = false;      // on the ship
+        bool crane = false;       // at the treasure hunt's crane: its line, and no other
         bool near_thing = false;  // something to act on, an enemy
         bool near_enemy = false;
         uint32_t did = 0;         // the steps' things, done this frame
@@ -85,8 +88,11 @@ public:
     }
 
 private:
-    static bool of_way(Step s, bool direct) { return s == HoldStart || (s < Touch) == direct; }
-    static bool of_place(Step s, const Seen& seen) { return s >= Touch || s == Pen || (s == Sea) == seen.at_sea; }  // (on foot, on the ship)
+    static bool of_way(Step s, bool direct) { return s == HoldStart || (s < Touch || s == Crane) == direct; }
+    static bool of_place(Step s, const Seen& seen) {  // (on foot, on the ship, at the crane)
+        if (seen.crane || s == Crane) return seen.crane && s == Crane;
+        return s >= Touch || s == Pen || (s == Sea) == seen.at_sea;
+    }
     bool leaving() const { return done_ >= kDone || seconds_ >= kRead; }
     Step pick(const Seen& s) const {
         for (int i = 0; i < int(Count); i++) {

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace ph {
 
@@ -23,8 +24,18 @@ public:
     // Whether a touch of the stick's would go through now, with the player touching or not.
     bool stick_free(bool player) const { return !player && owed_ == 0 && (last_ != Who::Player || up_ >= kGap); }
 
+    // A touch of the player's that stays put so long, and the stick's comes down: it was the player's no more (a finger or a
+    // button whose letting go was lost, or forgotten there). It is lifted, till it is let go or moves.
+    static constexpr int kStale = 120;
+
     // A frame: what each would touch; what is touched. The player comes first, and begins where they pressed.
-    Touch frame(const Touch& player, const Touch& stick) {
+    Touch frame(const Touch& held, const Touch& stick) {
+        const bool moved = held.down && (!put_.down || std::abs(held.x - put_.x) > 2 || std::abs(held.y - put_.y) > 2);
+        if (!held.down || moved) put_ = held, still_ = 0, lifted_ = false;
+        else still_ = std::min(still_ + 1, kStale);
+        if (still_ >= kStale && stick.down && !stick_was_) lifted_ = true;
+        stick_was_ = stick.down;
+        const Touch player = lifted_ ? Touch{} : held;
         if (player.down) {
             if (owed_ == 0 && waits()) from_ = player;
             at_ = player;
@@ -56,6 +67,9 @@ private:
     int up_ = kGap;           // frames since (kGap: or more)
     int owed_ = 0;            // frames the player's touch must last still
     Touch from_, at_;         // where the player pressed, and is (or was last)
+    Touch put_;               // where the player's touch has stayed, for still_ frames; lifted_: taken for stale
+    int still_ = 0;
+    bool lifted_ = false, stick_was_ = false;
 };
 
 }  // namespace ph

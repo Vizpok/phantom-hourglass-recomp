@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <set>
 #include <string>
 #include <vector>
@@ -167,7 +168,7 @@ void test_quit_twice() {
     MenuState s;
     Menu m = paused();
     m.key(SDL_SCANCODE_UP, s);  // (round to the last line)
-    CHECK(m.pause_item == 5);
+    CHECK(m.pause_item == Menu::kPauseItems - 1);
     CHECK(m.key(SDL_SCANCODE_RETURN, s) == MenuResult::None);
     CHECK(m.quit_armed && m.open);
     m.key(SDL_SCANCODE_UP, s);  // moved off it: not any more
@@ -343,6 +344,32 @@ void test_autosaves() {
     ph::set_ui_spanish(false);
 }
 
+// The DS's clock: Real, or an hour that the keys (and a gamepad's arrows and stick) move one at a time.
+void test_clock_row() {
+    MenuState s;
+    Menu m;
+    m.open_at(ph::kPageSettings);
+    s.clock = 12;
+    draw(m, s, 1920, 1080);
+    where("12:00");
+    const ph::Rect later = where(">");
+    CHECK(m.click(later.x + 3, later.y + 3, 1920, 1080, 1, s) == MenuResult::Changed && s.clock == 13);
+    for (const int hour : {14, 15}) CHECK(m.key(SDL_SCANCODE_RIGHT, s) == MenuResult::Changed && s.clock == hour);
+    for (const int hour : {14, 13, 12}) CHECK(m.key(SDL_SCANCODE_LEFT, s) == MenuResult::Changed && s.clock == hour);
+    s.clock = 23;
+    CHECK(m.key(SDL_SCANCODE_RIGHT, s) == MenuResult::Changed && s.clock == 0);
+    CHECK(m.key(SDL_SCANCODE_LEFT, s) == MenuResult::Changed && s.clock == 23);
+    // A or Enter: Real, and back to the hour it shows (the computer's now); from Real the arrows start at that hour.
+    CHECK(m.key(SDL_SCANCODE_RETURN, s) == MenuResult::Changed && s.clock == -1);
+    const std::time_t t = std::time(nullptr);
+    const int now = std::localtime(&t)->tm_hour;
+    CHECK(m.key(SDL_SCANCODE_RIGHT, s) == MenuResult::Changed && s.clock == (now + 1) % 24);
+    s.clock = -1;
+    CHECK(m.key(SDL_SCANCODE_LEFT, s) == MenuResult::Changed && s.clock == (now + 23) % 24);
+    s.clock = -1;
+    CHECK(m.key(SDL_SCANCODE_RETURN, s) == MenuResult::Changed && s.clock == now);
+}
+
 void test_mouse_row() {
     MenuState s;
     CHECK(s.mouse == 2);  // kept on the touch screen unless chosen otherwise
@@ -426,7 +453,7 @@ void test_fits() {
         for (const int page : {ph::kPagePause, ph::kPageSettings, ph::kPageStates, ph::kPageTrophies}) {
             Menu m;
             m.open_at(page);
-            m.pause_item = 5;
+            m.pause_item = Menu::kPauseItems - 1;
             m.quit_armed = true;
             draw(m, s, z.w, z.h, z.ui);
             float hint = z.h;
@@ -461,7 +488,7 @@ void test_quitting() {
     CHECK(m.key(SDL_SCANCODE_ESCAPE, s) == MenuResult::None);
     CHECK(m.click(line.x + 3, line.y + 3, 1920, 1080, 1, s) == MenuResult::None);
     CHECK(!m.hover(line.x + 3, line.y - 80, 1920, 1080));
-    CHECK(m.open && m.page == ph::kPagePause && m.pause_item == 5);
+    CHECK(m.open && m.page == ph::kPagePause && m.pause_item == Menu::kPauseItems - 1);
 }
 
 // The settings' buttons, Quit and Continue, by key and by click: asked for twice, anything else in between and it is
@@ -614,7 +641,7 @@ void test_fairy_in_frame() {
             for (const float w : {h, h * 4 / 3, h * 16 / 9})
                 for (const bool armed : {false, true}) {
                     Menu m = paused();
-                    m.pause_item = 5;
+                    m.pause_item = Menu::kPauseItems - 1;
                     m.quit_armed = armed;
                     g_drawn.clear();
                     ph::MenuArt a = art();
@@ -1343,6 +1370,7 @@ int main() {
     test_mouse();
     test_pause_place();
     test_autosaves();
+    test_clock_row();
     test_mouse_row();
     test_frame_rows();
     test_frame_colors();

@@ -66,28 +66,20 @@ inline Views console_views(float win_w, float win_h, int model) {
 // thread to map touches the same way.
 //   Single: only `main` (the other screen shows nothing).    Stacked: both, one tall picture (cutscenes, menus).
 //   BigSmall: `main` big, the other small beside it (in the free strip of a wide window) or in its corner.
-//   Split: both alike, side by side (`main` on the right), or one over the other in a tall window: two pictures.
+//   Split: both alike, one over the other, as the DS has them: two pictures.
 struct AutoView {
     enum Mode { Single, Stacked, BigSmall, Split } mode = BigSmall;
     int main = 1;  // the big (or only) screen's layer: 0 top, 1 bottom
 };
 
 // AutoView::Split, `gap` between them.
-inline Views split_views(float win_w, float win_h, int main, float gap) {
+inline Views split_views(float win_w, float win_h, float gap) {
     constexpr float kW = 256, kH = 192;
-    const float side = std::min((win_w - gap) / (2 * kW), win_h / kH), over = std::min(win_w / kW, (win_h - gap) / (2 * kH));
-    const float k = std::max(0.0f, std::max(side, over)), w = kW * k, h = kH * k;
+    const float k = std::max(0.0f, std::min(win_w / kW, (win_h - gap) / (2 * kH))), w = kW * k, h = kH * k;
+    const float x = (win_w - w) / 2, y = (win_h - (2 * h + gap)) / 2;
     Views v;
     v.top_shown = v.bottom_shown = true;
-    if (side >= over) {
-        const float x = (win_w - (2 * w + gap)) / 2, y = (win_h - h) / 2;
-        const Rect left{x, y, w, h}, right{x + w + gap, y, w, h};
-        v.top = main == 0 ? right : left;
-        v.bottom = main == 0 ? left : right;
-    } else {
-        const float x = (win_w - w) / 2, y = (win_h - (2 * h + gap)) / 2;
-        v.top = {x, y, w, h}, v.bottom = {x, y + h + gap, w, h};
-    }
+    v.top = {x, y, w, h}, v.bottom = {x, y + h + gap, w, h};
     return v;
 }
 
@@ -148,7 +140,7 @@ inline Views views_for(float win_w, float win_h, Layout layout, AutoView av, boo
     if (framed && !stretch) {
         const float m = std::max(18.0f, win_h * 0.045f);
         if (layout == Layout::Auto && av.mode == AutoView::Split) {
-            Views v = split_views(std::max(1.0f, win_w - 2 * m), std::max(1.0f, win_h - 2 * m), av.main, m);
+            Views v = split_views(std::max(1.0f, win_w - 2 * m), std::max(1.0f, win_h - 2 * m), m);
             for (Rect* r : {&v.top, &v.bottom}) r->x += m, r->y += m;
             return v;
         }
@@ -167,7 +159,7 @@ inline Views views_for(float win_w, float win_h, Layout layout, AutoView av, boo
     const Layout single = av.main == 0 ? Layout::Top : Layout::Bottom;
     if (av.mode == AutoView::Single) return compute_views(win_w, win_h, single, stretch, wide_extra, wide_layer);
     if (av.mode == AutoView::Stacked) return compute_views(win_w, win_h, Layout::Both, stretch, wide_extra, wide_layer);
-    if (av.mode == AutoView::Split) return split_views(win_w, win_h, av.main, std::max(6.0f, win_h * 0.01f));
+    if (av.mode == AutoView::Split) return split_views(win_w, win_h, std::max(6.0f, win_h * 0.01f));
     constexpr float kW = 256, kH = 192;
     const int small = 1 - av.main;
     const float main_w = kW + (av.main == wide_layer ? 2.0f * float(wide_extra) : 0.0f);

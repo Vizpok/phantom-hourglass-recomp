@@ -19,6 +19,8 @@
 #include "touch_turns.hpp"
 #include "direct_rules.hpp"
 #include "direct_touch.hpp"
+#include "crane.hpp"
+#include "fishing.hpp"
 #include "cursor_hide.hpp"
 #include "start_hold.hpp"
 #include "tutorial.hpp"
@@ -776,6 +778,34 @@ void test_touch_turns() {
     CHECK(p.out == "ss.......");
     for (int i = 0; i < 100; i++) p.turns.drop(), p.frame(false, false);
     CHECK(p.out.find_first_of("sp", 2) == std::string::npos);
+    // A touch of the player's that stays put (a finger whose letting go was lost): the direct controls' tap (Act, a talk)
+    // comes down anyway, after the gap, and it stays lifted till it is let go; then it is the player's again.
+    const auto direct = [](ph::TouchTurns& t, bool player, bool stick, int x = 25) {  // (main.cpp: not asked stick_free)
+        const Touch got = t.frame({player, x, 182}, {stick, 134, 175});
+        return !got.down ? '.' : got.x == 134 ? 's' : 'p';
+    };
+    {
+        ph::TouchTurns t;
+        std::string out;
+        for (int i = 0; i < ph::TouchTurns::kStale; i++) out += direct(t, true, false);
+        for (int i = 0; i < 8; i++) out += direct(t, true, true);
+        for (int i = 0; i < 6; i++) out += direct(t, true, false);
+        CHECK(out == std::string(ph::TouchTurns::kStale, 'p') + std::string(kGap, '.') + std::string(8 - kGap, 's') + "......");
+        for (int i = 0; i < 2; i++) direct(t, false, false);
+        CHECK(direct(t, true, false) == 'p');
+    }
+    {   // (held a while, but not so long; or moved: the player's still)
+        ph::TouchTurns t;
+        std::string out;
+        for (int i = 0; i < ph::TouchTurns::kStale - 1; i++) out += direct(t, true, false);
+        for (int i = 0; i < 4; i++) out += direct(t, true, true);
+        CHECK(out == std::string(ph::TouchTurns::kStale + 3, 'p'));
+        ph::TouchTurns m;
+        out.clear();
+        for (int i = 0; i < ph::TouchTurns::kStale * 2; i++) out += direct(m, true, false, 25 + (i / 20) * 3);
+        for (int i = 0; i < 4; i++) out += direct(m, true, true, 25 + (ph::TouchTurns::kStale * 2 / 20) * 3);
+        CHECK(out.find_first_not_of('p') == std::string::npos);
+    }
 }
 
 void test_link_direction() {
@@ -856,6 +886,14 @@ void test_direct_keys() {
         CHECK(ph::read_controls(text) == with);
     }
     CHECK(Controls().aim_speed == ph::kAimNormal);
+    for (int slow = 0; slow < 4; slow++) {  // (the game slowed while the pointer draws: off, x2, x3, x4)
+        Controls with = c;
+        with.draw_slow = slow;
+        std::stringstream text;
+        ph::write_controls(text, with);
+        CHECK((text.str().find("draw_slow=") != std::string::npos) == (slow != Controls().draw_slow));
+        CHECK(ph::read_controls(text) == with);
+    }
     // The defaults again: of the way chosen.
     ph::set_direct(c, true);
     Controls back = ph::restored(c);
@@ -925,6 +963,93 @@ void test_direct_rules() {
     // Target: one ahead before one nearer behind; not up a ledge.
     CHECK(target_score(5, 0, 0) >= 0 && target_score(6, 0, 0) < 0 && target_score(2, 0, 1.2f) < 0 && target_score(-3, 0, 0) < 0);
     CHECK(target_score(1.5f, 0, 0) < target_score(-1.2f, 0, 0));
+}
+
+// The grappling hook: once it has caught something, the game's button stays held (the rope stays stretched) and he walks;
+// it lets go by itself, or with Roll (and Roll is not his then).
+void test_hook_caught() {
+    using ph::ItemAim;
+    const auto run = [](ItemAim& a, const ItemAim::In& in, int frames) {
+        ItemAim::Out out;
+        for (int i = 0; i < frames; i++) out = a.frame(in);
+        return out;
+    };
+    const auto thrown = [&](ItemAim& a, ItemAim::In in) {
+        in.held = in.out = true;
+        run(a, in, ItemAim::kArm + 1);
+        in.held = false;
+        run(a, in, ItemAim::kSlide + 2);  // (let go: it goes straight ahead, and he throws it)
+    };
+    ItemAim::In in;
+    in.ready = true, in.item = 6, in.x = 120, in.y = 100, in.angle = 0x4000, in.out = true;
+    ItemAim a;
+    thrown(a, in);
+    in.caught = true;
+    ItemAim::Out o = run(a, in, 300);
+    CHECK(o.button && o.caught && !o.aiming && !o.touch.down && a.busy());
+    in.cancel = true;
+    o = a.frame(in);
+    CHECK(o.cancelled && !o.button && !o.caught);
+    in.cancel = in.caught = in.out = false;
+    run(a, in, 5);
+    CHECK(!a.busy());
+    // By itself: it lets go (Link pulled to it, the rope cut), and the button with it.
+    in.out = true;
+    thrown(a, in);
+    in.caught = true;
+    run(a, in, 100);
+    in.caught = false;
+    CHECK(run(a, in, ItemAim::kAway).button);  // (a moment is nothing)
+    o = run(a, in, 2);
+    CHECK(!o.button && !o.cancelled);
+    // Missed: nothing caught, it is put away as before.
+    in.out = true;
+    thrown(a, in);
+    o = run(a, in, ItemAim::kAfter + 1);
+    CHECK(!o.button && !o.caught);
+}
+
+// The hammer: the button pressed again and again is a blow each time it can be, not one and then a wait; let alone, it
+// is put away as before.
+void test_hammer_again() {
+    using ph::ItemAim;
+    ItemAim::In in;
+    in.ready = true, in.item = 8, in.x = 120, in.y = 100, in.angle = 0x4000, in.out = true;
+    ItemAim a;
+    int blows = 0, frame = 0;
+    bool was_down = false;
+    ItemAim::Out o;
+    const auto step = [&](bool held) {
+        in.held = held;
+        o = a.frame(in);
+        if (o.touch.down && !was_down) blows++;
+        was_down = o.touch.down;
+        frame++;
+    };
+    for (int press = 0; press < 12; press++)  // (twelve presses, a few frames each, for 96 frames)
+        for (int i = 0; i < 8; i++) step(i < 3);
+    CHECK(blows >= 3);
+    for (int i = 0; i < ItemAim::kAfter + 40; i++) step(false);
+    CHECK(!o.button && !a.busy());
+    const int after = blows;
+    for (int i = 0; i < 60; i++) step(false);
+    CHECK(blows == after);  // (nothing pressed: no more)
+    // Once, as before: one blow.
+    ItemAim b;
+    blows = 0, was_down = false;
+    in.held = true;
+    for (int i = 0; i < 3; i++) {
+        o = b.frame(in);
+        if (o.touch.down && !was_down) blows++;
+        was_down = o.touch.down;
+    }
+    in.held = false;
+    for (int i = 0; i < 120; i++) {
+        o = b.frame(in);
+        if (o.touch.down && !was_down) blows++;
+        was_down = o.touch.down;
+    }
+    CHECK(blows == 1);
 }
 
 void test_item_aim() {
@@ -1045,13 +1170,22 @@ void test_item_aim() {
     in.held = in.out = true;
     o = run(a, in, ItemAim::kSlide);
     CHECK(o.touch.x == 120 + 72 && o.touch.y == 100);
-    in.dy = -1;  // up: a quarter, the short way
+    in.dy = -0.85f;  // up: a quarter, the short way
     o = run(a, in, 20);
     CHECK(o.touch.x < 120 + 72 && o.touch.x > 120 + 40 && o.touch.y < 100 && o.touch.y > 100 - 72);
-    o = run(a, in, 60);
+    o = run(a, in, 90);
     CHECK(o.touch.x == 120 && o.touch.y == 28);
     in.dy = 0;
     CHECK(a.frame(in).touch.y == 28);
+    in.dy = -1;  // all the way: to the screen's edge, where the view goes along; and back
+    o = run(a, in, 60);
+    CHECK(o.touch.x == 120 && o.touch.y == 3);
+    in.x = -20;  // (Link is out of it by then)
+    in.dx = 1, in.dy = 0;
+    o = run(a, in, 120);
+    CHECK(o.touch.x == 252 && o.touch.y == 100);
+    in.x = 120, in.dx = 0;
+    CHECK(run(a, in, 20).touch.x == 120 + 72);
     in.held = false;
     CHECK(!a.frame(in).touch.down);
     in.out = false, run(a, in, 10);
@@ -1111,7 +1245,7 @@ void test_item_aim() {
     in.held = false, run(a, in, ItemAim::kAfter + 2);
     CHECK(!a.busy());
     // The mouse says where, till the stick does: from there.
-    in.item = 7, in.mouse = true, in.mx = 30, in.my = 60, in.held = true;
+    in.item = 6, in.mouse = true, in.mx = 30, in.my = 60, in.held = true;
     o = run(a, in, ItemAim::kArm + 2);
     CHECK(o.touch.down && o.touch.x == 30 && o.touch.y == 60);
     in.mx = 34;
@@ -1124,6 +1258,21 @@ void test_item_aim() {
     CHECK(!o.touch.down);
     a.drop();
     CHECK(!a.busy());
+    // A bombchu: no stylus, the button held while it is in his hands (its map down, its way drawn there by the pointer);
+    // pressed again, put away.
+    ItemAim c;
+    ItemAim::In b;
+    b.ready = true, b.item = 7, b.out = true, b.held = true;
+    o = c.frame(b);
+    CHECK(o.button && !o.touch.down && !c.drawing());
+    b.held = false;
+    o = run(c, b, ItemAim::kMapDown + 5);
+    CHECK(o.button && !o.touch.down && o.aiming && c.drawing());
+    b.out = false;  // (gone, its way)
+    o = run(c, b, ItemAim::kAway + 2);
+    CHECK(!o.button && !c.busy() && !c.drawing());
+    b.out = true, b.held = true, c.frame(b), b.held = false, run(c, b, 20), b.held = true;
+    CHECK(!c.frame(b).button && !c.busy());
 }
 
 // A bomb: in his hands, the button let go.
@@ -1246,6 +1395,120 @@ void test_cursor() {
     CHECK(c.frame(true, 111, 100, t += 200));
 }
 
+// The fishing rod: the right stick pulls (a stroke down), the left one winds (round the middle); what the gauge asks for.
+void test_fish() {
+    using ph::FishSticks;
+    FishSticks f;
+    FishSticks::In in;
+    CHECK(!f.frame(in).touch.down && f.frame(in).ask == FishSticks::Ask::None);
+    in.active = true;
+    FishSticks::Out o = f.frame(in);
+    CHECK(!o.touch.down && o.ask == FishSticks::Ask::Pull);  // (nothing on the line: it waits for a bite)
+    in.ry = 1;
+    o = f.frame(in);
+    CHECK(o.touch.down && o.touch.x == FishSticks::kMiddleX && o.touch.y == FishSticks::kTop + FishSticks::kStroke);
+    for (int i = 0; i < 20; i++) o = f.frame(in);
+    CHECK(o.touch.down && o.touch.y == FishSticks::kBottom);  // (down, and held there)
+    in.ry = 0;
+    CHECK(!f.frame(in).touch.down);
+    in.ry = 1;
+    CHECK(f.frame(in).touch.y == FishSticks::kTop + FishSticks::kStroke);  // (pushed again: a new stroke)
+    in.ry = 0, in.lx = 1;
+    o = f.frame(in);
+    CHECK(o.touch.down && o.touch.x == FishSticks::kMiddleX + FishSticks::kRound && o.touch.y == FishSticks::kMiddleY);
+    in.lx = 0, in.ly = -1;
+    o = f.frame(in);
+    CHECK(o.touch.x == FishSticks::kMiddleX && o.touch.y == FishSticks::kMiddleY - FishSticks::kRound);
+    in.ly = -0.4f;  // (still turned: under kPushed, over kLet)
+    CHECK(f.frame(in).touch.down);
+    in.ly = 0;
+    CHECK(!f.frame(in).touch.down);
+    // The gauge high: the reel, once it stays; low again: the pull.
+    in.gauge = 20;
+    for (int i = 0; i < FishSticks::kSettles - 1; i++) CHECK(f.frame(in).ask == FishSticks::Ask::Pull);
+    CHECK(f.frame(in).ask == FishSticks::Ask::Wind);
+    in.gauge = 0;
+    CHECK(f.frame(in).ask == FishSticks::Ask::Wind);  // (winding, it goes through 0: not at once)
+    in.gauge = -40;
+    for (int i = 0; i < FishSticks::kSettles; i++) o = f.frame(in);
+    CHECK(o.ask == FishSticks::Ask::Pull);
+    in.active = false;
+    CHECK(!f.frame(in).touch.down && f.frame(in).ask == FishSticks::Ask::None);
+}
+
+void test_crane() {
+    using ph::CraneSticks;
+    CraneSticks c;
+    CraneSticks::In in;
+    ph::Touch t;
+    int frames = 0;
+    // The game's lever, as it was measured: taken where it is, along with the stylus; a gear from so far above or below.
+    const auto play = [&](int n, bool deaf = false) {
+        static bool s_taken = false;
+        for (int i = 0; i < n; i++, frames++) {
+            t = c.frame(in);
+            if (!t.down) s_taken = false, in.gear = 0;
+            else if (!s_taken && std::abs(t.x - CraneSticks::kMiddle - in.lever) < 8 && std::abs(t.y - CraneSticks::kLever) < 8) s_taken = !deaf;
+            if (deaf) s_taken = false;
+            if (s_taken) {
+                in.lever = std::clamp(t.x - CraneSticks::kMiddle, -49, 49);
+                in.gear = t.y < 164 ? -10 : t.y > 182 ? 10 : 0;
+            }
+        }
+    };
+    in.along = 1;
+    play(30);
+    CHECK(!t.down && in.lever == 0);  // (not the hunt)
+    in.active = true;
+    play(20);
+    CHECK(t.down && in.lever > 15 && in.gear == 0);
+    in.along = 0;
+    play(30);
+    CHECK(!t.down && in.lever > 15);  // (let go, it stays)
+    const int there = in.lever;
+    in.speed = 1;
+    play(20);
+    CHECK(in.gear > 0 && in.lever == there);
+    in.speed = -1, in.along = -1;
+    play(120);
+    CHECK(in.gear < 0 && in.lever == -49);
+    in.speed = 0, in.along = 0.1f;
+    play(40);
+    CHECK(!t.down && in.gear == 0 && in.lever == -49);
+    // Hit: it does not listen for a while, and then does, the stick as it was.
+    in.along = 1;
+    play(60, true);
+    play(60);
+    CHECK(t.down && in.lever > 0);
+}
+
+void test_helm() {
+    ph::HelmSticks h;
+    CHECK(!h.frame(true, 0.1f, 0.22f).down && !h.frame(false, -1, 0.22f).down);
+    // Left: strokes from the right of the top to its left, again and again; the stylus up between them.
+    int downs = 0, lifts = 0, last = 1000;
+    bool was = false;
+    for (int i = 0; i < 120; i++) {
+        const ph::Touch t = h.frame(true, -1, 0.22f);
+        if (t.down) {
+            CHECK(t.y == ph::HelmSticks::kTop && t.x >= 83 && t.x <= 173);
+            if (was) CHECK(t.x < last);
+            last = t.x, downs++;
+        } else if (was) {
+            lifts++;
+        }
+        was = t.down;
+    }
+    CHECK(downs > 60 && lifts >= 8);
+    // Right: the other way; and slower with the stick a little pushed.
+    ph::HelmSticks r;
+    const ph::Touch a = r.frame(true, 1, 0.22f), b = r.frame(true, 1, 0.22f);
+    CHECK(a.down && b.down && b.x > a.x);
+    ph::HelmSticks s;
+    const ph::Touch c = s.frame(true, 0.4f, 0.22f), d = s.frame(true, 0.4f, 0.22f);
+    CHECK(d.x - c.x < b.x - a.x);
+}
+
 void test_tutorial() {
     using T = ph::Tutorial;
     constexpr float dt = 1.0f / 60.0f;
@@ -1352,6 +1615,23 @@ void test_tutorial() {
     CHECK(until(sea, s, none, 0.1f).there >= 0 && until(sea, s, any, 5).step == T::Move);
     CHECK(until(sea, ship, none, 0.1f).there >= 0 && until(sea, ship, any, 5).step == T::Sea);
     CHECK(until(sea, ship, none, T::kRead + 2).there >= 0 && until(sea, ship, any, 5).step == T::HoldStart);
+    // At the crane: its line, there only, and nothing else meanwhile; with the game's own way, none.
+    T hunt;
+    hunt.start(0, 0);
+    T::Seen crane = s;
+    crane.crane = true;
+    CHECK(until(hunt, crane, any, 5).step == T::Crane);
+    CHECK(until(hunt, s, none, 0.1f).there >= 0 && until(hunt, s, any, 5).step == T::Move);  // (left: its own lines)
+    CHECK(until(hunt, crane, none, 0.1f).there >= 0 && until(hunt, crane, any, 5).step == T::Crane);
+    crane.did = T::bit(T::Crane);
+    CHECK(until(hunt, crane, [](const T::Show& x) { return x.done; }, 2).done);
+    crane.did = 0;
+    CHECK(until(hunt, crane, none, 2).there >= 0 && (hunt.told(false) & T::bit(T::Crane)));
+    CHECK(until(hunt, crane, any, 10).there < 0);  // (told: nothing more there)
+    T own_hunt;
+    own_hunt.start(0, 0);
+    crane.direct = false;
+    CHECK(until(own_hunt, crane, any, 5).there < 0);
     // Again.
     t.again();
     CHECK(t.told(false) == 0 && until(t, s, any, 5).step == T::Move);
@@ -1530,13 +1810,13 @@ void test_pointer_leash() {
     in.rx = 1, in.leash = true, in.hx = 60, in.hy = 70;
     for (int i = 0; i < 60; i++) {
         o = p.frame(in);
-        CHECK(o.touching && o.x <= in.hx + Pointer::kLeash + 0.01f && o.x > in.hx && std::abs(o.y - 70) < 0.01f);
+        CHECK(o.touching && o.x <= in.hx + Pointer::leash(in.speed) + 0.01f && o.x > in.hx && std::abs(o.y - 70) < 0.01f);
         if (i < 20) in.hx += 4;
     }
     CHECK(o.x > 149);
     in.rx = 0, in.ry = -1;  // (along the rocks that hold it)
     for (int i = 0; i < 30; i++) o = p.frame(in);
-    CHECK(std::hypot(o.x - in.hx, o.y - in.hy) <= Pointer::kLeash + 0.01f && o.y < 62);
+    CHECK(std::hypot(o.x - in.hx, o.y - in.hy) <= Pointer::leash(in.speed) + 0.01f && o.y < 62);
     in.leash = false;
     for (int i = 0; i < 10; i++) o = p.frame(in);
     CHECK(o.y < 50);
@@ -1555,6 +1835,22 @@ void test_pointer_leash() {
     in.held = false, in.leash = true, in.ry = 0, in.rx = -1;
     for (int i = 0; i < 40; i++) o = p.frame(in);
     CHECK(!o.touching && o.x < 60);
+    // The sea chart: Act draws from its pen at once, the pointer not seen yet; it goes as far ahead as its speed says.
+    Pointer chart;
+    Pointer::In c;
+    c.asked = c.pen = true, c.hx = 40, c.hy = 127;
+    chart.place(200, 20);
+    c.press = c.held = true;
+    o = chart.frame(c);
+    CHECK(o.took && o.touching && o.shown && o.x == 40 && o.y == 127);
+    c.press = false, c.leash = true, c.rx = 1;
+    for (int i = 0; i < 30; i++) o = chart.frame(c);
+    CHECK(o.touching && std::abs(o.x - 40 - Pointer::leash(c.speed)) < 0.01f);
+    CHECK(Pointer::leash(0) < Pointer::leash(ph::kAimNormal) && Pointer::leash(ph::kAimNormal) > 10);
+    // Without its pen, Act only brings it.
+    Pointer menu;
+    c.pen = c.leash = false, c.rx = 0, c.press = true;
+    CHECK(!menu.frame(c).touching);
 }
 
 void test_pointer() {
@@ -1638,9 +1934,14 @@ int main() {
     test_direct_keys();
     test_direct_rules();
     test_item_aim();
+    test_hook_caught();
+    test_hammer_again();
     test_pointer();
     test_bomb();
     test_cursor();
+    test_crane();
+    test_fish();
+    test_helm();
     test_tutorial();
     test_pointer_asked();
     test_pointer_leash();

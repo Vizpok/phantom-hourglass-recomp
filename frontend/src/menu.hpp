@@ -49,6 +49,7 @@ struct MenuState {
     int fixes = 0;             // 3D fixes, bits: 1 fewer seams (GPU renderer), 2 stable textures
     bool compute = false;      // with gpu: the compute-shader renderer (texture filtering is unavailable)
     int language = -1;         // DS firmware language: -1 auto (system locale), 1 EN, 2 FR, 3 DE, 4 IT, 5 ES
+    int clock = -1;            // the DS's clock: -1 the computer's time; 0-23 today at that hour
     bool europe = false;       // AZEP (Europe) ROM: also carries German and Italian
     bool hd_text = false;      // HD vector dialogue text (Inter Bold TrueType font)
     bool interp = false;       // 3D motion at 60 fps (the game's 20/30 Hz 3D interpolated)
@@ -74,6 +75,7 @@ struct MenuArt {
     float seconds = 0;  // (its wings and its bob)
     uint64_t now = 0;    // milliseconds, as Menu::tick's
     ActionSet held = 0;  // the actions held now (the Controls page shows them)
+    int device = 0;      // what is played with: 0 the mouse or a finger, 1 the keyboard, 2 a gamepad (its buttons are shown)
 };
 
 // What a gamepad button does in the menu, as the key that does it (by position, as in the game: the right face button

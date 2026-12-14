@@ -989,6 +989,37 @@ void test_pairs_cache() {
     }
 }
 
+// Kept from one pair of scenes to the next, as the runtime keeps it (the next pair's `a` is this pair's `b`, moved: the
+// same vector), the pairing works out only the new scene: the same results as working out each pair afresh. A Pairs
+// that missed a scene works it all out again.
+void test_pairs_carried() {
+    std::vector<std::vector<Entry>> scenes = {scene(0, {{1, 0x1000}, {1, 0x3000}, {2, 0x1000}}),
+                                              scene(0x800, {{1, 0x3100}, {3, 0x2000}, {2, 0x1800}, {1, 0x1100}}),
+                                              scene(0x1000, {{3, 0x2100}, {1, 0x1200}, {2, 0x2000}}),
+                                              scene(0x1400, {{1, 0x1300}, {3, 0x2200}})};
+    ntr::gx::Pairs pairs;
+    std::vector<Entry> prev = std::move(scenes[0]);
+    for (size_t k = 1; k < scenes.size(); k++) {
+        std::vector<Entry> next = std::move(scenes[k]);
+        const auto before = pairs.sb;
+        for (int num = 1; num < 3; num++) {
+            auto plain = next, cached = next;
+            const auto r1 = ntr::gx::blend(prev, next, plain, num, 3);
+            const auto r2 = ntr::gx::blend(prev, next, cached, num, 3, &pairs);
+            CHECK(same_entries(plain, cached));
+            CHECK(r1.blended == r2.blended && r1.reordered == r2.reordered && r1.unmatched == r2.unmatched);
+        }
+        CHECK(k == 1 || pairs.sa == before);  // (prev's own, from the pair before)
+        prev = std::move(next);
+    }
+    // Another pair (whose `a` was not the last `b`): worked out again, the same as afresh.
+    const auto a = scene(0, {{2, 0x1000}}), b = scene(0x400, {{2, 0x1400}});
+    auto plain = b, cached = b;
+    ntr::gx::blend(a, b, plain, 1, 2);
+    ntr::gx::blend(a, b, cached, 1, 2, &pairs);
+    CHECK(same_entries(plain, cached));
+}
+
 // Phantom Hourglass's sea with its camera turning (two scenes dumped from the game): the ship, close to the camera and
 // far from the world's origin, stays where the exact blend puts it, to a small part of a DS pixel. (Blending each
 // element with its own rounding moved it by up to 0.75 pixels.)
@@ -1092,6 +1123,7 @@ int main() {
     test_actor_parts_of_other_models();
     test_tail_of_another_object();
     test_pairs_cache();
+    test_pairs_carried();
     if (failures) {
         std::fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

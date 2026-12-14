@@ -38,6 +38,12 @@ std::string key_of(const Controls& c, Action a);
 // A key's cap as the page draws it, for a line of words elsewhere (hints.hpp): how wide, and drawn, from x, about cy.
 float cap_width(const GlPresenter& gl, float scale, const std::string& name);
 void draw_cap(GlPresenter& gl, float x, float cy, float scale, const std::string& name, const Binding& b, bool lit);
+// The same, plain: a key's, or a gamepad's (`pad`). Returns how wide it is.
+float plain_cap(GlPresenter& gl, float x, float cy, float scale, const std::string& name, bool pad);
+// As the DS's own: a gamepad's (`pad`) A, B, X, Y, L, R the game's pictures of them, its cross's left or right
+// ("\x83", "\x84") the cross with that arm lit; anything else (a key) the DS's grey, round. Returns how wide it is.
+float ds_cap_width(const GlPresenter& gl, float scale, const std::string& name, bool pad);
+float ds_cap(GlPresenter& gl, float x, float cy, float scale, const std::string& name, bool pad);
 
 class ControlsPage {
 public:
@@ -81,7 +87,7 @@ public:
         enum Kind : uint8_t { Head, Act, Help } kind;
         int8_t what;  // the group, the Action, the help
     };
-    enum Help { kMovement, kWasd, kLetters, kStick, kDeadZone, kAimSpeed, kMic, kFastForward, kMouse, kTutorial, kRestore };
+    enum Help { kMovement, kWasd, kLetters, kStick, kDeadZone, kAimSpeed, kDrawSlow, kMic, kFastForward, kMouse, kTutorial, kRestore };
     // (of the way of playing chosen: each has its own)
     static int lines(bool direct = false);
     static Line line(int i, bool direct = false);

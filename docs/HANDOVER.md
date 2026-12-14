@@ -306,7 +306,10 @@ table `+0x74`, `+0x78`) is a call to nothing there, which ends the program; `g.a
 is of the ground away from the ship. `turn_view`: the ship's camera (`0x027E0F64` `+4`: pitch and yaw `+0x224`, its
 goals 4 on; the view's matrix `+0x1C`). The chart's pen: the HUD's part `+0x2C` (in `0x027E103C`), at `+0x30`, drawing while its byte
 `+0x58` is 1. Turning items: the item bar's (`+0x28`) byte `+0x14E` off, or its big picture is the old one's. The lid on the screen: `lid_frame`, `draw_lid` (main.cpp): screen mode 55 (a wall) and then 4 (one of the chart's seas); scripts: `lid`.
-The microphone: `ph_mic_breath` and `ph_mic_loud` (ph_hooks.cpp) tell the game's two meters (a shout is from 3000 or 6000 on; the noise
+A bow's view goes on as far as the stylus is at the screen's edge:
+the stick all the way puts it there (`ItemAim::edge`). The wheel in the fog: `HelmSticks` (crane.hpp): at sea, the HUD's word `+0x10` without 0xC0 (no course button nor jump)
+means the wheel is Link's; strokes along its top (y 165). The crane: `crane.hpp` (screen mode 34; the ship's object, at `0x027E0F90`: lever along `+0x32C`, above/below `+0x330`, gear `+0x334`: 3, 4
+slow, 5 fast going down; 0, 1, 2 coming up with the treasure). The microphone: `ph_mic_breath` and `ph_mic_loud` (ph_hooks.cpp) tell the game's two meters (a shout is from 3000 or 6000 on; the noise
 made for it was at 2945); a press lasts `kBreath` frames; scripts: `blow` (a shout), `puff`. What shakes off enemies asks `IsTouchingFast`
 (`ph_direct_rub`) or `CheckTouchFast` (`ph_direct_fast`). A map object's kind (`+0x12`) 4 is a chest, its state (`+8`) 3 shut, 8 open,
 0 not there yet (`look_for_chests`); the top screen's map may be grown: `Frame::map_scale`. Compute renderer: more than 65535 work groups of

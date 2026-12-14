@@ -396,21 +396,25 @@ RomFont load_rom_font(const std::vector<uint8_t>& rom, const std::string& file) 
 
     std::array<int, 256> index;
     index.fill(-1);
+    // (where a character goes: Latin-1's own; the DS's buttons, 0xE000-0xE006, at 0x90-0x96; else -1)
+    const auto slot = [](int c) { return c < 256 ? c : c >= 0xE000 && c <= 0xE006 ? 0x90 + (c - 0xE000) : -1; };
     size_t at = u32(b.p + finf + 24);
     for (int guard = 0; at >= 8 && guard < 64 && b.ok(at, 12); guard++) {
         const int first = u16(b.p + at), last = u16(b.p + at + 2), type = u16(b.p + at + 4);
         const size_t map = at + 12;
         if (type == 0 && b.ok(map, 2)) {
-            for (int c = first; c <= std::min(last, 255); c++) index[size_t(c)] = u16(b.p + map) + (c - first);
+            for (int c = first; c <= last; c++)
+                if (const int s = slot(c); s >= 0) index[size_t(s)] = u16(b.p + map) + (c - first);
         } else if (type == 1) {
-            for (int c = first; c <= std::min(last, 255); c++) {
+            for (int c = first; c <= last; c++) {
                 if (!b.ok(map + size_t(c - first) * 2, 2)) break;
-                if (const int g = u16(b.p + map + size_t(c - first) * 2); g != 0xFFFF) index[size_t(c)] = g;
+                const int g = u16(b.p + map + size_t(c - first) * 2), s = slot(c);
+                if (g != 0xFFFF && s >= 0) index[size_t(s)] = g;
             }
         } else if (type == 2 && b.ok(map, 2)) {
             const size_t n = u16(b.p + map);
             for (size_t i = 0; i < n && b.ok(map + 2 + i * 4, 4); i++)
-                if (const int c = u16(b.p + map + 2 + i * 4); c < 256) index[size_t(c)] = u16(b.p + map + 4 + i * 4);
+                if (const int s = slot(u16(b.p + map + 2 + i * 4)); s >= 0) index[size_t(s)] = u16(b.p + map + 4 + i * 4);
         }
         at = u32(b.p + at + 8);
     }

@@ -5,32 +5,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <unordered_map>
 
 namespace ntr::gx {
-
-int param_count(uint8_t op) {
-    switch (op) {
-    case 0x10: case 0x12: case 0x13: case 0x14: return 1;
-    case 0x11: case 0x15: return 0;
-    case 0x16: case 0x18: return 16;
-    case 0x17: case 0x19: return 12;
-    case 0x1A: return 9;
-    case 0x1B: case 0x1C: return 3;
-    case 0x20: case 0x21: case 0x22: return 1;
-    case 0x23: return 2;
-    case 0x24: case 0x25: case 0x26: case 0x27: case 0x28: case 0x29: case 0x2A: case 0x2B: return 1;
-    case 0x30: case 0x31: case 0x32: case 0x33: return 1;
-    case 0x34: return 32;
-    case 0x40: return 1;
-    case 0x41: return 0;
-    case 0x50: case 0x60: return 1;
-    case 0x70: return 3;
-    case 0x71: return 2;
-    case 0x72: return 1;
-    default: return 0;
-    }
-}
 
 namespace {
 
@@ -799,17 +777,47 @@ void follow_camera(const std::vector<Entry>& b, const std::vector<uint8_t>& mode
 // opcodes, a chunk of `b` without an anchor that paired with nothing with the chunk in its place in `a` when nothing
 // else took that one (it changed key: a polygon or texture mode), as the streams line up there. (Anchored chunks had
 // their chance by place: one left over is new, or has no clear partner.)
-void pair_scenes(const std::vector<Entry>& a, const std::vector<Entry>& b, const std::vector<uint8_t>& mode_a,
-                 const std::vector<uint8_t>& mode, size_t cam_a, size_t cam_b, Pairs& p) {
+}  // namespace
+
+struct SceneInfo {
+    const Entry* data = nullptr;  // the scene it was worked out of
+    size_t n = 0;
+    std::vector<uint8_t> mode;  // matrix_modes
+    std::vector<Chunk> chunks;
+    std::vector<Anchor> anchors;  // in the world
+    std::vector<uint64_t> layouts;
+    size_t objects = 0;              // object matrix commands (matrix parameters, in a position mode)
+    std::vector<size_t> reloads;     // the camera again: its reloads, and multiplies by it onto identity
+};
+
+namespace {
+
+std::shared_ptr<const SceneInfo> scene_info(const std::vector<Entry>& e) {
+    auto s = std::make_shared<SceneInfo>();
+    s->data = e.data(), s->n = e.size();
+    s->mode = matrix_modes(e);
+    const size_t cam = camera_load(e);
+    s->chunks = chunks(e);
+    s->anchors = anchors_of(e, s->mode, s->chunks, cam);
+    const CameraFrame f = camera_frame(e, cam);
+    for (Anchor& x : s->anchors) to_world(x, f);
+    s->layouts = matrix_layouts(e, s->mode, s->chunks, cam);
+    for (size_t i = 0; i < e.size(); i += entry_count(e[i].op)) {
+        if (s->mode[i] != 1 && s->mode[i] != 2) continue;
+        s->objects += is_matrix_param_op(e[i].op);
+        if (camera_reload(e, i, cam) || camera_copy(e, i, cam)) s->reloads.push_back(i);
+    }
+    return s;
+}
+
+void pair_scenes(const std::vector<Entry>& a, const std::vector<Entry>& b, std::shared_ptr<const SceneInfo> ia,
+                 std::shared_ptr<const SceneInfo> ib, Pairs& p) {
     p.a = a.data(), p.b = b.data(), p.na = a.size(), p.nb = b.size();
-    p.ca = chunks(a), p.cb = chunks(b);
+    p.ca = ia->chunks, p.cb = ib->chunks;
     p.reordered = 0;
-    const CameraFrame fa = camera_frame(a, cam_a), fb = camera_frame(b, cam_b);
-    std::vector<Anchor> aa = anchors_of(a, mode_a, p.ca, cam_a), ab = anchors_of(b, mode, p.cb, cam_b);
-    for (Anchor& x : aa) to_world(x, fa);
-    for (Anchor& x : ab) to_world(x, fb);
-    p.pairs = pair_chunks(p.ca, p.cb, aa, ab, matrix_layouts(a, mode_a, p.ca, cam_a),
-                          matrix_layouts(b, mode, p.cb, cam_b), p.reordered);
+    const std::vector<Anchor>& aa = ia->anchors;
+    const std::vector<Anchor>& ab = ib->anchors;
+    p.pairs = pair_chunks(p.ca, p.cb, aa, ab, ia->layouts, ib->layouts, p.reordered);
     if (same_opcodes(a, b) && p.ca.size() == p.cb.size()) {
         std::vector<uint8_t> used(p.ca.size(), 0), paired(p.cb.size(), 0);
         for (const auto& [i, j] : p.pairs) used[i] = 1, paired[j] = 1;
@@ -818,13 +826,21 @@ void pair_scenes(const std::vector<Entry>& a, const std::vector<Entry>& b, const
                 p.ca[j].entries == p.cb[j].entries)
                 p.pairs.push_back({j, j});
     }
+    p.sa = std::move(ia), p.sb = std::move(ib);
 }
 
+// The pairing of a and b in `p`, worked out unless it is there; a's own is b's of the pair before when a is that scene.
+void pairing_for(const std::vector<Entry>& a, const std::vector<Entry>& b, Pairs& p) {
+    if (p.sa && p.sb && p.a == a.data() && p.b == b.data() && p.na == a.size() && p.nb == b.size()) return;
+    std::shared_ptr<const SceneInfo> ia =
+        p.sb && p.sb->data == a.data() && p.sb->n == a.size() ? p.sb : scene_info(a);
+    pair_scenes(a, b, std::move(ia), scene_info(b), p);
+}
 }  // namespace
 
 std::vector<std::pair<size_t, size_t>> paired_chunks(const std::vector<Entry>& a, const std::vector<Entry>& b) {
     Pairs p;
-    pair_scenes(a, b, matrix_modes(a), matrix_modes(b), camera_load(a), camera_load(b), p);
+    pairing_for(a, b, p);
     std::vector<std::pair<size_t, size_t>> out;
     for (const auto& [i, j] : p.pairs) out.push_back({p.ca[i].first, p.cb[j].first});
     return out;
@@ -841,10 +857,21 @@ Blend blend(const std::vector<Entry>& a, const std::vector<Entry>& b, std::vecto
         const int64_t from = int32_t(y), to = int32_t(x);  // from the new scene back towards the old one
         return uint32_t(int32_t(from + (to - from) * (den - num) / den));
     };
-    // The matrix mode each command runs in: object matrices are the ones in the position modes.
-    const std::vector<uint8_t> mode_a = matrix_modes(a), mode = matrix_modes(b);
+    // Which chunks pair up, and the matrix mode each command runs in (object matrices are the ones in the position
+    // modes): the same for every fraction.
+    Pairs local;
+    Pairs& pairing = cache ? *cache : local;
+    pairing_for(a, b, pairing);
+    const std::vector<uint8_t>& mode_a = pairing.sa->mode;
+    const std::vector<uint8_t>& mode = pairing.sb->mode;
     size_t blended = 0, snapped = 0;
     std::vector<uint8_t> covered(b.size(), 0);  // the commands of `b` that lined up with one of `a`
+    size_t covered_objects = 0;                 // of which object matrix commands
+    const auto cover = [&](size_t i) {
+        if (covered[i]) return;
+        covered[i] = 1;
+        covered_objects += is_matrix_param_op(b[i].op) && (mode[i] == 1 || mode[i] == 2);
+    };
     std::vector<uint8_t> left(b.size(), 1);     // those that were not blended with it (nor the same in both)
     std::vector<uint32_t> teximage;             // the texture parameters set at each command of `b` (when needed)
     // Blends a matrix command both scenes have (at a[ja] and b[jb]).
@@ -958,16 +985,12 @@ Blend blend(const std::vector<Entry>& a, const std::vector<Entry>& b, std::vecto
                 else break;
                 continue;
             }
-            covered[jb] = 1;
+            cover(jb);
             blend_command(ja, jb);
             ja += entry_count(a[ja].op), jb += entry_count(b[jb].op);
         }
     };
     Blend r;
-    Pairs local;
-    Pairs& pairing = cache ? *cache : local;
-    if (pairing.a != a.data() || pairing.b != b.data() || pairing.na != a.size() || pairing.nb != b.size())
-        pair_scenes(a, b, mode_a, mode, cam_a, cam_b, pairing);
     r.reordered = pairing.reordered;
     std::vector<size_t> partner_of(pairing.ca.size(), SIZE_MAX);
     for (const auto& [i, j] : pairing.pairs) partner_of[i] = j;
@@ -979,7 +1002,7 @@ Blend blend(const std::vector<Entry>& a, const std::vector<Entry>& b, std::vecto
     // on top of it would show the new scene's camera otherwise, the whole picture a step ahead for a frame.
     if (cameras && !covered[cam_b]) {
         r.camera_unaligned = true;
-        covered[cam_b] = 1;
+        cover(cam_b);
         blend_command(cam_a, cam_b);
     }
     // Reloads of the camera (before shadows and skinned models; some effects multiply it onto identity instead) are the
@@ -987,17 +1010,15 @@ Blend blend(const std::vector<Entry>& a, const std::vector<Entry>& b, std::vecto
     // (its chunk paired with nothing) would draw its object a camera step off, shadow and all.
     if (cameras) {
         const size_t n = size_t(entry_count(b[cam_b].op));
-        for (size_t i = 0; i < b.size(); i += entry_count(b[i].op))
-            if ((mode[i] == 1 || mode[i] == 2) && (camera_reload(b, i, cam_b) || camera_copy(b, i, cam_b))) {
-                for (size_t k = 0; k < n; k++) out[i + k].param = out[cam_b + k].param;
-                covered[i] = 1;
-            }
+        for (const size_t i : pairing.sb->reloads) {
+            for (size_t k = 0; k < n; k++) out[i + k].param = out[cam_b + k].param;
+            cover(i);
+        }
     }
     if (cameras) follow_camera(b, mode, cam_b, left, out);
     r.blended = blended;
     r.snapped = snapped;
-    for (size_t i = 0; i < b.size(); i += entry_count(b[i].op))
-        r.unmatched += !covered[i] && is_matrix_param_op(b[i].op) && (mode[i] == 1 || mode[i] == 2);
+    r.unmatched = pairing.sb->objects - covered_objects;
     return r;
 }
 

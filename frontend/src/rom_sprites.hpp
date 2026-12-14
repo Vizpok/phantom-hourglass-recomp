@@ -32,7 +32,8 @@ struct SpriteRef {
 // Builds the atlas from `rom` (a whole .nds image). Sprites it cannot find or read get an empty rect.
 SpriteAtlas build_sprite_atlas(const std::vector<uint8_t>& rom, const std::vector<SpriteRef>& refs);
 
-// One of the game's fonts (NFTR), its Latin-1 letters in a 16 x 16 grid of cells, a pixel of space round each.
+// One of the game's fonts (NFTR), its Latin-1 letters in a 16 x 16 grid of cells, a pixel of space round each. (At
+// 0x90-0x96, where Latin-1 has none, the DS's buttons of its own: A, B, X, Y, L, R and the cross; the font's 0xE000-.)
 struct RomFont {
     struct Glyph {
         bool ok = false;

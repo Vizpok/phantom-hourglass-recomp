@@ -45,6 +45,10 @@ OpenGL, which compares two scenes and decides which object of one is which of th
 | The view of the ship as the camera turns | The camera was blended number by number; now from its eye | [`blend_camera`](https://github.com/Vizpok/phantom-hourglass-recomp/blob/7ac857ad3536aaa1abc5da4f86bb89faee06772f/runtime/src/gx_match.cpp#L343), [`follow_camera`](https://github.com/Vizpok/phantom-hourglass-recomp/blob/7ac857ad3536aaa1abc5da4f86bb89faee06772f/runtime/src/gx_match.cpp#L695) |
 
 - **20 Hz scenes shown at 60:** two blends in each step of three or four frames, [`fill`](https://github.com/Vizpok/phantom-hourglass-recomp/blob/7ac857ad3536aaa1abc5da4f86bb89faee06772f/runtime/src/gx_stream.hpp#L38) in [`gx_stream.cpp`](https://github.com/Vizpok/phantom-hourglass-recomp/blob/7ac857ad3536aaa1abc5da4f86bb89faee06772f/runtime/src/gx_stream.cpp).
+- **What it costs:** what is worked out of one scene on its own (its matrix modes, its pieces and where they are, the
+  camera loads) is kept with it, so each scene is looked at once, not once for every blend it takes part in; the pairs
+  of one step are kept for the next, whose old scene is this step's new one. Walking about at 60 fps runs about 8 %
+  faster for it (`--unpaced`, the same frames), and the picture is the same to the byte.
 - **Scenes with 3D on both screens** (the title, the intro, the shops) are told apart: [`Dual3D`](https://github.com/Vizpok/phantom-hourglass-recomp/blob/7ac857ad3536aaa1abc5da4f86bb89faee06772f/runtime/src/dual_3d.hpp#L11).
 - **Tests:** [`test_gx.cpp`](https://github.com/Vizpok/phantom-hourglass-recomp/blob/7ac857ad3536aaa1abc5da4f86bb89faee06772f/tests/test_gx.cpp), one for each row above and more. [`gx_pairs.cpp`](https://github.com/Vizpok/phantom-hourglass-recomp/blob/7ac857ad3536aaa1abc5da4f86bb89faee06772f/tests/gx_pairs.cpp) pairs two scenes dumped with `--gx-dump-at-frame N`.
 - **To take it:** `runtime/src/gx_match.*`, `gx_stream.*`, `gx_hook.hpp`, and the few lines of `runtime.cpp` that call them.

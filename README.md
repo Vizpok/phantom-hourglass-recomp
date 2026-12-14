@@ -10,15 +10,15 @@ ARM9 code is statically recompiled to C and compiled ahead of time instead of em
 > downloads and its news. Only the Windows version is played and checked here; the Android one is Daniel's and is not
 > tested with these changes.
 >
+> **Status:** the whole game has been played from start to end with these changes, fixing what came up along the way:
+> it plays without errors. At most a small graphical detail here and there, nothing that stands out; some of those are
+> the game's own design and models, not the port.
+>
 > Where each change is, for whoever wants one of them: **[guide to the changes](docs/PC-IMPROVEMENTS.md)**.
 
 > **No game data is included.** The game is built from your own dump, on your own PC or phone. The downloads
 > (`PhantomHourglass.exe`, `PhantomHourglass.apk`) contain only the program. If you build it yourself (below), please
 > don't share what you make: that game folder and APK contain the game.
-
-<p>
-  <img src="docs/images/pc-16x9-gpu.jpg" width="100%" alt="PC: a temple room in 16:9 with the GPU renderer at 8x">
-</p>
 
 ## Features
 
@@ -174,7 +174,7 @@ Gamepad, by its face buttons' place: left slash, bottom action (a roll with noth
 item; right shoulder thrust, right trigger spin, left trigger lock on, left shoulder the screens; the D-pad's left and right turn the
 items, up is the menu, down the map. The item's button is held to aim (either stick moves its mark, so fast as *Aiming speed* says, or
 the mouse) and let go to use it. A bomb stays in Link's hands: the action throws it, the roll's button lays it down, the item's button held
-aims it, and pressed again puts it away. On the ship the left stick looks round (the right one and the action only press what they touch); on the sea chart the stylus stays with the route's pen. The right stick moves a stylus for what is the stylus's alone; in the game's
+aims it, and pressed again puts it away. Gongoron, played in Link's stead, rolls with the stick pushed all the way and walks with it pushed a little. A bombchu brings down the map: its way is drawn from Link, in the middle, with the action and a stick, and the action answers Go; the item's button again puts it away. On the ship the left stick looks round (the right one and the action only press what they touch); on the sea chart the action draws the route from its pen at once, and the stylus stays a little ahead of the pen (farther, so faster, with a faster aim speed). The right stick moves a stylus for what is the stylus's alone; in the game's
 menus, its charts, its shops and a question's answers either stick does, or the action brings it, and the action touches there. It stays
 away from talks, animations and the way from a place to another. What holds Link lets go when the sticks are shaken. Mouse and touch go
 on as ever. Each way keeps its own keys.
@@ -185,10 +185,13 @@ The first time with the keyboard, and the first with a gamepad, what each does i
 Where the game wants the DS closed (an emblem on a wall, against the sea chart: lend it the chart, touch the sea), a button on the
 screen does it.
 
+In the fog, where Link takes the ship's wheel, the left stick turns it. A trackpad's mouse is the stylus, and the prompts stay the gamepad's. The treasure hunt's crane: the left stick moves it, the right one is how fast it goes, down and back up; Roll's button is back on the ship. The mouse's
+cursor is the game's stylus (`stylus=0` in settings.ini: the system's).
+
 In a dungeon the map shows the chests of that floor still shut, with the game's own mark (`chests=0` in settings.ini: not).
 
 **Layout: Auto** (Settings) follows what the game shows: the touch screen big and the map small; one tall picture where one screen goes on
-with the other's; both alike, side by side, where each looks from its own place (a boss and Link); one screen where the other is empty.
+with the other's; both alike, one over the other, where each looks from its own place (a boss and Link); one screen where the other is empty.
 
 **Android:** touch is the stylus. The small buttons are the menu (≡), TOP (top screen), ⟳ (portrait), MAP (the minimap), MIC, BLOW and
 LID.

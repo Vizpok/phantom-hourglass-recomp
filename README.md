@@ -4,20 +4,39 @@ A native port of **The Legend of Zelda: Phantom Hourglass** (Nintendo DS) to Win
 ARM9 code is statically recompiled to C and compiled ahead of time instead of emulated; the rest of the DS comes from
 [melonDS](https://github.com/melonDS-emu/melonDS).
 
-> **This is a fork** with changes to the PC version: the interface, its options, and fixes to the 3D's motion, shadows
-> and textures (branch `pc-improvements`). **All the credit for the project goes to
-> [Daniel Guillot](https://github.com/dguillot-gh/phantom-hourglass-recomp)**, who made it: go there for the original, its
-> downloads and its news. Only the Windows version is played and checked here; the Android one is Daniel's and is not
-> tested with these changes.
+> **This is Vizpok's version**, a fork of [Daniel Guillot's project](https://github.com/dguillot-gh/phantom-hourglass-recomp)
+> for the PC: a complete gamepad mode, screens that change by themselves, a configurable interface, and fixes to the 3D's
+> motion, shadows and textures. **All the credit for the project goes to Daniel**, who made it: go there for the original,
+> its Android version and its news.
 >
-> **Status:** the whole game has been played from start to end with these changes, fixing what came up along the way:
-> it plays without errors. At most a small graphical detail here and there, nothing that stands out; some of those are
-> the game's own design and models, not the port.
->
-> Where each change is, for whoever wants one of them: **[guide to the changes](docs/PC-IMPROVEMENTS.md)**.
+> **Status:** the whole game has been played from start to end with this version, fixing what came up along the way: it
+> plays without errors. At most a small graphical detail here and there, nothing that stands out; some of those are the
+> game's own design and models, not the port.
 
-> **No game data is included.** The game is built from your own dump, on your own PC or phone. The downloads
-> (`PhantomHourglass.exe`, `PhantomHourglass.apk`) contain only the program. If you build it yourself (below), please
+## Two versions, kept apart
+
+| | This version (Vizpok) | The original (Daniel Guillot) |
+|---|---|---|
+| Code | branch [`pc-improvements`](https://github.com/Vizpok/phantom-hourglass-recomp/tree/pc-improvements) | [dguillot-gh/phantom-hourglass-recomp](https://github.com/dguillot-gh/phantom-hourglass-recomp) (copied here, untouched, as [`main`](https://github.com/Vizpok/phantom-hourglass-recomp/tree/main)) |
+| Download | [this repository's Releases](https://github.com/Vizpok/phantom-hourglass-recomp/releases) | [Daniel's Releases](https://github.com/dguillot-gh/phantom-hourglass-recomp/releases) |
+| Played on | Windows, and Linux built from source | Windows, Linux and Android |
+| What it has | the gamepad mode, automatic screens, the frame and the showcase, the controls page, autosaves | Daniel's newer work: this version starts from one before his v0.3.0 |
+
+The two use the same data folder on Windows (`%APPDATA%\PH-Recomp\PhantomHourglass`), so the saves are the same; keep a
+copy of it before going from one to the other.
+
+## Contributions to the original project
+
+What may be useful to Daniel's project is offered to it apart, so that nothing of this version gets mixed into his:
+
+- **The guide:** [docs/PC-IMPROVEMENTS.md](docs/PC-IMPROVEMENTS.md) says, for each change, what it fixes or does, the
+  exact file and line, and its test; most of them are small headers with no SDL and no game, to be taken on their own.
+- **Where it was offered:** [dguillot-gh/phantom-tracks#39](https://github.com/dguillot-gh/phantom-tracks/issues/39).
+- **How:** `main` here stays a copy of Daniel's. Anything for his project is made from his code, in a branch of its own
+  (`upstream/<part>`), one part at a time, and never from this version's branch.
+
+> **No game data is included**, nor pictures of it. The game is built from your own dump, on your own PC. The download
+> (`PhantomHourglass.exe`) contains only the program. If you build it yourself (below), please
 > don't share what you make: that game folder and APK contain the game.
 
 ## Features
@@ -46,13 +65,12 @@ Ideas and features being considered next: [docs/WISHLIST.md](docs/WISHLIST.md).
 
 ## Download and play
 
-No building needed: download the program from the [Releases](../../releases) page and bring your own dump (any one
-from the table below).
+No building needed: download the program from this repository's [Releases](https://github.com/Vizpok/phantom-hourglass-recomp/releases)
+page and bring your own dump (any one from the table below).
 
 - **Windows:** download `PhantomHourglass.exe`, run it and select your ROM. The game is built on your PC from it, once
   (about a minute); nothing from the game is downloaded.
-- **Android (8+, arm64):** install `PhantomHourglass.apk`, open it, choose your ROM, and the game is built on the phone
-  (about a minute). Later versions install over it and keep your saves.
+- **Android:** this version has none; [Daniel's](https://github.com/dguillot-gh/phantom-hourglass-recomp/releases) does.
 
 **D-pad:** with a clean dump the D-pad doesn't move Link yet; turn on **Analog stick** in the menu and move with a
 gamepad's stick (on Android it turns the on-screen D-pad into a stick). With the USA or Europe **D-pad patch** dump, the D-pad works. D-pad movement
@@ -91,7 +109,7 @@ waiting. Step by step:
    folder):
    ```powershell
    cd C:\Games\ph-workspace
-   git clone --recurse-submodules https://github.com/dguillot-gh/phantom-hourglass-recomp.git ph-recomp
+   git clone --recurse-submodules -b pc-improvements https://github.com/Vizpok/phantom-hourglass-recomp.git ph-recomp
    ```
    Don't use GitHub's green "Download ZIP" button: the ZIP leaves out melonDS, and the build then fails.
    The folder should now look like this:
@@ -106,7 +124,7 @@ waiting. Step by step:
    ```
    When it says it's done, open `C:\Games\ph-workspace\games\PhantomHourglass\` and double-click
    `PhantomHourglass.exe` (`PLAY.cmd` does the same). That folder is the whole game: move it anywhere you like.
-5. **For an Android phone:**
+5. **For an Android phone** (Daniel's scripts, not tested with this version):
    - Turn on USB debugging once: Settings → About phone → tap **Build number** seven times; then Settings → System →
      Developer options → **USB debugging** on.
    - Plug the phone into the PC with a USB cable and tap **Allow** on the phone when it asks.
@@ -136,7 +154,7 @@ workspace/
 **Windows**
 
 ```powershell
-git clone --recurse-submodules <this repository> ph-recomp
+git clone --recurse-submodules -b pc-improvements https://github.com/Vizpok/phantom-hourglass-recomp.git ph-recomp
 powershell -NoProfile -ExecutionPolicy Bypass -File ph-recomp\scripts\RUN-ALL.ps1
 ```
 

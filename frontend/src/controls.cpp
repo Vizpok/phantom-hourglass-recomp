@@ -1,3 +1,7 @@
+// The bindings (controls.hpp): the defaults of both ways of playing, changing them under the rules (Esc stays the pause's,
+// a gamepad always keeps a way into the menu), the WASD and face-button presets, controls.ini's text, and what is held
+// from the keyboard, the mouse and a gamepad's state. SDL's headers for its codes only, no SDL calls
+// (tests/test_controls.cpp).
 #include "controls.hpp"
 
 #include <algorithm>
@@ -14,6 +18,7 @@
 namespace ph {
 namespace {
 
+// Each action's name in controls.ini, in Action's order.
 constexpr std::array<const char*, size_t(kActionCount)> kIds = {
     "a", "b", "select", "start", "right", "left", "up", "down", "r", "l", "x", "y",
     "link_up", "link_down", "link_left", "link_right",
@@ -22,6 +27,8 @@ constexpr std::array<const char*, size_t(kActionCount)> kIds = {
     "fullscreen", "smooth", "fps", "shot",
     "slash", "thrust", "spin", "target", "roll", "act", "item", "lock", "next_item", "prev_item"};
 
+// A code's name in controls.ini. kKeys: the keys that are not a letter, a digit, F1-F12 or the keypad's digits (those are
+// spelled out in binding_id); kMouse, kButtons, kAxes: all there are.
 struct Named {
     int code;
     const char* id;
@@ -58,11 +65,13 @@ constexpr Named kButtons[] = {
 // (an axis: * 2, + 1 its positive half; the triggers have only that one)
 constexpr Named kAxes[] = {{0, "left_x-"}, {1, "left_x+"}, {2, "left_y-"}, {3, "left_y+"}, {4, "right_x-"}, {5, "right_x+"},
                            {6, "right_y-"}, {7, "right_y+"}, {9, "left_trigger"}, {11, "right_trigger"}};
+// The settings' values in controls.ini, in the order of their numbers in Controls.
 constexpr const char* kDeadZones[] = {"small", "normal", "large", "largest"};
 constexpr const char* kHold[] = {"hold", "toggle"};
 constexpr const char* kAimSpeedIds[] = {"slowest", "slow", "normal", "fast", "fastest"};
 constexpr const char* kDrawSlowIds[] = {"off", "x2", "x3", "x4"};
 
+// A code's name in `names` (null: none), and a name's code (-1: none).
 template <size_t N>
 const char* id_of(const Named (&names)[N], int code) {
     for (const Named& n : names)
@@ -76,6 +85,7 @@ int code_of(const Named (&names)[N], const std::string& id) {
     return -1;
 }
 
+// How `b` is written in controls.ini ("j", "f5", "num_3", "east", "left_trigger"; unnamed ones as "key<n>", "button<n>").
 std::string binding_id(const Binding& b) {
     switch (b.kind) {
         case Binding::Key:
@@ -105,6 +115,7 @@ int number_after(const std::string& s, const char* prefix, int last) {
     return v <= last ? v : -1;
 }
 
+// binding_id's opposite: a gamepad's name when `pad`, else a key's or a mouse button's. Unknown: an empty Binding.
 Binding parse_binding(const std::string& s, bool pad) {
     if (pad) {
         if (const int n = code_of(kButtons, s); n >= 0) return Binding::pad(n);
@@ -142,6 +153,7 @@ Action take(Controls& c, const Binding& b) {
     return from;
 }
 
+// An action has a gamepad binding every gamepad surely has (surely()); the menu can surely be opened from a gamepad.
 bool sure_slots(const Slots& p) { return surely(p[kPadSlot]) || surely(p[kPadSlot + 1]); }
 // (Start, held, opens the menu too: start_hold.hpp)
 bool sure_pause(const Controls& c) { return sure_slots(c[Action::Pause]) || sure_slots(c[Action::Start]); }
@@ -163,6 +175,7 @@ void keep_pauses(Controls& c) {  // (both ways')
     for (int i = 0; i < 2; i++) keep_pause(c), std::swap(c.at, c.other);
 }
 
+// `s` without spaces at either end, in lower case.
 std::string trimmed(const std::string& s) {
     size_t a = 0, b = s.size();
     while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) a++;
@@ -174,6 +187,7 @@ std::string trimmed(const std::string& s) {
 
 }  // namespace
 
+// The defaults: `at` the game's own way's, `other` the new way's (built from the first, then swapped in).
 Controls::Controls() {
     using B = Binding;
     const auto set = [this](Action a, B k0, B k1 = {}, B p0 = {}, B p1 = {}) { at[size_t(a)] = {k0, k1, p0, p1}; };
@@ -319,6 +333,7 @@ Refused clear(Controls& c, Action a, int slot) {
 
 // ---- the WASD layout ----------------------------------------------------------------------------------------------
 namespace {
+// An action and the key (SDL_Scancode) a layout gives it.
 struct Preset {
     Action action;
     int key;
@@ -353,6 +368,7 @@ void set_layout(Controls& c, const Preset (&keys)[std::size(kWasd)], const std::
             if (!s[0] && action_of(c, Binding::key(k)) == Action::None) s[0] = Binding::key(k);
     }
 }
+// The preset's action has the preset's key first.
 bool on_its_key(const Controls& c, const Preset& p) { return c[p.action][0] == Binding::key(p.key); }
 }  // namespace
 
@@ -379,6 +395,7 @@ void set_wasd(Controls& c, bool on) {
 
 // ---- the gamepad's face buttons -----------------------------------------------------------------------------------
 namespace {
+// A DS face button and its gamepad button (SDL_GamepadButton) by place, and by letter.
 struct Face {
     Action action;
     int place, letter;
@@ -508,12 +525,14 @@ bool read_line(Controls& c, const std::string& line) {
 namespace {
 constexpr const char* kHead = "# Phantom Hourglass recomp controls: what differs from the defaults (deleted, they are back).";
 constexpr size_t kOthers = 64, kOtherLine = 200;  // (the lines kept, and how long: a file may be anything)
+// An unknown line to write back: not blank, not too long, not the header, no control characters but a tab.
 bool worth_keeping(const std::string& line) {
     return !trimmed(line).empty() && line.size() <= kOtherLine && line.compare(0, 36, kHead, 36) != 0 &&
            std::none_of(line.begin(), line.end(), [](unsigned char ch) { return ch < 0x20 && ch != 0x09; });
 }
 }  // namespace
 
+// From the defaults, line by line (a UTF-8 BOM and CR line ends are taken off).
 Controls read_controls(std::istream& in, std::vector<std::string>* others) {
     Controls c;
     for (std::string line; std::getline(in, line);) {
@@ -525,6 +544,8 @@ Controls read_controls(std::istream& in, std::vector<std::string>* others) {
     return c;
 }
 
+// The header, the unknown lines, then only what differs from the defaults: each way's keys ("new." for the new way's),
+// and the settings.
 void write_controls(std::ostream& out, const Controls& c, const std::vector<std::string>& others) {
     const Controls defaults;
     out << kHead << "\n";
@@ -593,6 +614,8 @@ ActionSet HeldActions::update(const Controls& c, const bool* keys, uint32_t mous
     return held;
 }
 
+// (Reachable: one of its bindings can be pressed now: a key or a mouse button, or a gamepad's that is there and is not
+// the left stick that moves Link.)
 ActionSet Toggles::update(const Controls& c, ActionSet live, ActionSet begun, bool pad, bool analog) {
     ActionSet out = 0;
     for (const Action a : {Action::Shout, Action::Blow, Action::FastForward}) {
@@ -607,6 +630,7 @@ ActionSet Toggles::update(const Controls& c, ActionSet live, ActionSet begun, bo
     return out;
 }
 
+// An axis must have been under 8000 while asking, then past 20000; the one pushed farthest wins, and all must rest again.
 Binding AxisAsk::update(const PadNow* pad, bool asking) {
     int best = -1, most = 20000;
     for (size_t i = 0; i < rest_.size(); i++) {

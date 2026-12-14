@@ -2,12 +2,15 @@
 // and the other in turn (POWCNT1 bit 15 swapped every frame) and shows the other's last picture, captured to VRAM
 // 256 pixels wide. This tells those scenes (Phantom Hourglass's intro, title and shops) from a single swap (the map
 // brought down).
+// Header only, no dependencies: runtime_internal.hpp keeps one, fed each frame; tests/test_layout.cpp.
 #pragma once
 
 #include <cstdint>
 
 namespace ntr {
 
+// Tells, from which screen engine A is on frame after frame, whether the game is taking turns: kTurns swaps, each within
+// kTurnFrames of the last, start it; kHoldFrames without one end it.
 class Dual3D {
 public:
     // Once a frame, with whether engine A is on the top screen; true while the game takes turns.

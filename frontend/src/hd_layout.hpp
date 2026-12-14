@@ -18,12 +18,14 @@ struct HdInk {
 };
 
 // `b` goes on the word that `a` is in: the next letter of the same line of the same box, with no space between.
+// (HdGlyph: ph_text.hpp; the same line within half a pixel, a gap under 2.5 DS pixels.)
 inline bool hd_same_word(const HdGlyph& a, const HdGlyph& b) {
     return std::fabs(a.ds_y - b.ds_y) < 0.5f && a.box_x0 == b.box_x0 && a.box_y0 == b.box_y0 && b.ds_x > a.ds_x &&
            b.ds_x - a.ds_x - a.char_w < 2.5f;
 }
 
 // Where the ink of each letter of `text` begins (DS pixels); `ink(glyph)` is its HdInk.
+// Out: `left`, resized to text.size(), left[i] for text[i].
 template <class Ink>
 void hd_layout(const std::vector<HdGlyph>& text, std::vector<float>& left, Ink ink) {
     constexpr float kTrack = 0.35f;  // between letters, on average (the HD font is this much the narrower)

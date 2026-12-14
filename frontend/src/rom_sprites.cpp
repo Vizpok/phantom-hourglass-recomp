@@ -1,3 +1,6 @@
+// The game's sprites and fonts out of a whole .nds image (rom_sprites.hpp): NitroFS lookup, LZ77, NARC, the
+// NCLR/NCGR/NCER sprite formats, 4x4-compressed textures and NFTR fonts, each read with bounds checks (a bad or foreign
+// ROM gives empty results, never a crash). Standard library only. Colours are 0xAABBGGRR throughout.
 #include "rom_sprites.hpp"
 
 #include <algorithm>
@@ -7,9 +10,11 @@
 namespace ph {
 namespace {
 
+// Little-endian reads.
 uint16_t u16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
 uint32_t u32(const uint8_t* p) { return uint32_t(p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24)); }
 
+// A view of bytes (not owned); ok(): [off, off + len) is inside it.
 struct Bytes {
     const uint8_t* p = nullptr;
     size_t n = 0;
@@ -17,6 +22,7 @@ struct Bytes {
 };
 
 // ---- NitroFS: the ROM's file tree (FNT names, FAT offsets) ----
+// The file at path `want` ("/dir/name", case as stored): true, and `out` its bytes inside `rom`.
 bool find_file(const std::vector<uint8_t>& rom, const std::string& want, Bytes& out) {
     if (rom.size() < 0x200) return false;
     const uint8_t* r = rom.data();
@@ -66,6 +72,7 @@ bool find_file(const std::vector<uint8_t>& rom, const std::string& want, Bytes& 
 }
 
 // ---- LZ77 (type 0x10) ----
+// Decompressed; data that is not LZ77 is returned as it is, and a broken stream as far as it went.
 std::vector<uint8_t> lz10(const Bytes& in) {
     if (in.n < 4 || in.p[0] != 0x10) return std::vector<uint8_t>(in.p, in.p + in.n);
     const size_t size = in.p[1] | (in.p[2] << 8) | (in.p[3] << 16);
@@ -91,6 +98,7 @@ std::vector<uint8_t> lz10(const Bytes& in) {
 }
 
 // ---- NARC: its files ----
+// Views into `d` of each file (BTAF entries, GMIF data), in order; empty if `d` is not a NARC.
 std::vector<Bytes> narc(const std::vector<uint8_t>& d) {
     std::vector<Bytes> files;
     if (d.size() < 0x10 || std::memcmp(d.data(), "NARC", 4) != 0) return files;
@@ -113,6 +121,7 @@ std::vector<Bytes> narc(const std::vector<uint8_t>& d) {
     return files;
 }
 
+// Where the 4-byte section tag first is in `b` (SIZE_MAX: nowhere).
 size_t find_tag(const Bytes& b, const char* tag) {
     for (size_t i = 0; i + 4 <= b.n; i++)
         if (std::memcmp(b.p + i, tag, 4) == 0) return i;
@@ -122,6 +131,7 @@ size_t find_tag(const Bytes& b, const char* tag) {
 struct Palette {
     std::vector<uint32_t> colors;  // 0xAABBGGRR, opaque
 };
+// NCLR (its TTLP section): the BGR555 colours, widened to 8 bits a channel.
 bool nclr(const Bytes& b, Palette& out) {
     const size_t t = find_tag(b, "TTLP");
     if (t == SIZE_MAX || !b.ok(t, 24)) return false;
@@ -139,6 +149,7 @@ struct Tiles {
     int bpp = 4;
     std::vector<uint8_t> px;  // 64 indices per tile
 };
+// NCGR (its RAHC section): the 8x8 tiles' palette indices, 4 bpp unpacked to a byte each, or 8 bpp.
 bool ncgr(const Bytes& b, Tiles& out) {
     const size_t t = find_tag(b, "RAHC");
     if (t == SIZE_MAX || !b.ok(t, 32)) return false;
@@ -155,9 +166,11 @@ bool ncgr(const Bytes& b, Tiles& out) {
     return true;
 }
 
+// One OBJ of a cell: the DS's three OAM attributes (place, shape and size, flips, tile, palette).
 struct Oam {
     uint16_t a0, a1, a2;
 };
+// NCER (its KBEC section): cell `cell`'s OAM entries appended to `out`, and the tile mapping (its boundary shift).
 bool ncer(const Bytes& b, int cell, std::vector<Oam>& out, int& mapping) {
     const size_t t = find_tag(b, "KBEC");
     if (t == SIZE_MAX || !b.ok(t, 20)) return false;
@@ -304,6 +317,7 @@ Image halved(const Image& from) {
 
 }  // namespace
 
+// Each archive is read once (its NCLR, NCGR and NCER, whichever order the NARC has them); then the images are packed.
 SpriteAtlas build_sprite_atlas(const std::vector<uint8_t>& rom, const std::vector<SpriteRef>& refs) {
     struct Archive {
         bool ok = false;

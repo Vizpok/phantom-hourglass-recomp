@@ -1,9 +1,12 @@
 // The achievements in Spanish, in the catalogue's order (achievements.cpp): with the names the game itself uses in its
 // Spanish (Siwan, el Reloj Espectral, los cristales de poder, Braaz, Griock ...).
+// Data only, no dependencies: achievements.cpp indexes it by an achievement's number - 1 and checks its length against
+// Achievements::kCount.
 #pragma once
 
 namespace ph {
 
+// One achievement's Spanish title and description (UTF-8; tr() turns them to the menu font's Latin-1).
 struct AchievementSpanish {
     const char* title;
     const char* description;

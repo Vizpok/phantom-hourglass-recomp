@@ -1,5 +1,6 @@
 // The frame's colours, a choice in the settings: the console drawn round the screens is of that finish (the shader's
 // uFinish, in this order: console_shader.hpp), and the simple frame's lines follow it.
+// Data plus frame_color(); no dependencies (tests/test_menu.cpp).
 #pragma once
 
 #include <cstdint>
@@ -7,6 +8,7 @@
 
 namespace ph {
 
+// One finish: its key, its name in the menu in English and in Spanish, and its colours (0xAARRGGBB).
 struct FrameColor {
     const char* id;  // in settings.ini
     const char *en, *es;
@@ -26,6 +28,7 @@ constexpr FrameColor kFrameColors[] = {
 };
 constexpr int kFrameColorCount = int(sizeof kFrameColors / sizeof kFrameColors[0]);
 
+// The index in kFrameColors of the finish keyed `id` (settings.ini, the command line); 0 (gold) if there is none.
 inline int frame_color(const std::string& id) {
     for (int i = 0; i < kFrameColorCount; i++)
         if (id == kFrameColors[i].id) return i;

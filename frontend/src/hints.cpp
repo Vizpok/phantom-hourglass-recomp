@@ -1,3 +1,6 @@
+// The hints' drawing (hints.hpp): the pause plaque and the fairy's balloon, built from the game's own pictures (rom_sprites.hpp)
+// when they were read, else from plain fills. Letters are the ROM font's (GlPresenter::rom_text), keys are the Controls
+// page's caps (controls_page.hpp: cap_width, draw_cap). `n` throughout: one of the game's pixels, in screen pixels.
 #include "hints.hpp"
 
 #include <algorithm>
@@ -13,10 +16,12 @@ namespace {
 constexpr float kMiddle = 8.0f;  // the middle of the letters' capitals, font pixels
 constexpr float kGap = 3.0f;                   // round a key
 
+// `argb` with its alpha times `alpha` (0..1).
 uint32_t faded(uint32_t argb, float alpha) {
     return uint32_t(std::lround(float(argb >> 24) * std::clamp(alpha, 0.0f, 1.0f))) << 24 | (argb & 0xFFFFFFu);
 }
 
+// How wide one part is, in screen pixels: its words, or its key with kGap at each side.
 float part_width(const GlPresenter& gl, const HintPart& p, float n) {
     return p.cap ? cap_width(gl, n, p.text) + 2 * kGap * n : gl.rom_text_width(n, p.text);
 }
@@ -29,6 +34,7 @@ float hint_width(const GlPresenter& gl, const HintLine& line, float n) {
     return w;
 }
 
+// Stretched to the line: the button's left end, its blank column (x 20) repeated, its right end; then the fill, then the line.
 void draw_plaque(GlPresenter& gl, const SpriteRect& button, float cx, float cy, float n, const HintLine& line, float filled) {
     constexpr int kEnd = 16, kClear = 20, kWide = 160, kHigh = 48;  // (its ends; a column without a word: 16 to 23)
     const float inner = std::ceil(hint_width(gl, line, n) / n) + 8, w = (inner + 2 * kEnd) * n, h = kHigh * n;
@@ -58,6 +64,7 @@ void draw_plaque(GlPresenter& gl, const SpriteRect& button, float cx, float cy, 
     }
 }
 
+// Drawn row by row (27 DS pixels high), the line typed out to `letters`, and the fairy bobbing at its left (`seconds`).
 void draw_balloon(GlPresenter& gl, const SpriteRect& fairy, float cx, float bottom, float n, const HintLine& line, int letters, float there, bool lit,
                   float seconds) {
     if (there <= 0) return;

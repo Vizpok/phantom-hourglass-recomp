@@ -1,3 +1,7 @@
+// The Controls page (controls_page.hpp): its text helpers (the ROM font, with arrows 0x81-0x84 drawn by hand), key caps,
+// the names of keys, gamepad buttons and actions in either language, the page's input (keys, gamepad, mouse) and its
+// layout and drawing. Layout is in the design's pixels (1600 x 900, Frame::u). Draws with GlPresenter (gl_present.hpp);
+// reads and changes MenuState (menu.hpp) and its Controls (controls.hpp).
 #include "controls_page.hpp"
 
 #include <algorithm>
@@ -26,6 +30,7 @@ constexpr uint32_t kPanel = 0xE00A1224, kRow = 0xFF1C2C4E, kRowOff = 0xFF121C34,
 constexpr float kBox = 16.0f, kMiddle = 8.0f;  // the letters' box, and its capitals' middle, font pixels
 constexpr float kArrow = 9.0f;                 // an arrow's advance
 
+// What set_key_label() and set_pad_style() set (main.cpp: the keyboard's layout, the gamepad connected), guarded.
 std::mutex g_labels_mutex;
 std::array<std::string, size_t(SDL_SCANCODE_COUNT)> g_labels;
 std::atomic<PadStyle> g_pad_style{PadStyle::Xbox};
@@ -33,6 +38,7 @@ std::atomic<PadStyle> g_pad_style{PadStyle::Xbox};
 // ---- letters and arrows ---------------------------------------------------------------------------------------------
 bool is_arrow(char c) { return c >= '\x81' && c <= '\x84'; }
 
+// How wide `s` is at `scale`: the ROM font's letters, and kArrow for each arrow.
 float width(const GlPresenter& gl, float scale, const std::string& s) {
     float w = 0;
     for (size_t i = 0; i < s.size();) {
@@ -59,6 +65,7 @@ void arrow(GlPresenter& gl, float x, float y, float scale, char which, uint32_t 
     }
 }
 
+// `s` with its top left at (x, y), on whole pixels; returns how wide it was.
 float put(GlPresenter& gl, float x, float y, float scale, const std::string& s, uint32_t argb) {
     x = std::round(x), y = std::round(y);
     const float from_x = x;
@@ -80,6 +87,7 @@ void write(GlPresenter& gl, float x, float cy, float scale, const std::string& s
     put(gl, x + scale * 0.5f, y + scale * 0.75f, scale, s, 0xB0000000);
     put(gl, x, y, scale, s, argb);
 }
+// `scale`, or smaller so that `s` fits in `room` pixels; centred: written with its middle at cx.
 float fitted(const GlPresenter& gl, float scale, const std::string& s, float room) {
     return std::min(scale, scale * room / std::max(1.0f, width(gl, scale, s)));
 }
@@ -104,6 +112,7 @@ void cut(GlPresenter& gl, const Rect& r, float n, int steps, uint32_t argb) {
     }
 }
 
+// A frame `t` thick just inside `r`.
 void outline(GlPresenter& gl, const Rect& r, float t, uint32_t argb) {
     gl.fill({r.x, r.y, r.w, t}, argb);
     gl.fill({r.x, r.y + r.h - t, r.w, t}, argb);
@@ -111,11 +120,13 @@ void outline(GlPresenter& gl, const Rect& r, float t, uint32_t argb) {
     gl.fill({r.x + r.w - t, r.y + t, t, r.h - 2 * t}, argb);
 }
 
+// A cap's width for `name`: its letters and some room, at least square (kBox).
 float key_width(const GlPresenter& gl, float scale, const std::string& name) {
     return std::round(std::max(kBox * scale, width(gl, scale, name) + 9.0f * scale));
 }
 
 
+// How a cap is drawn: as it is; lit (pushed, or done); greyed letters.
 enum class Look { Plain, Lit, Locked };
 // What a cap is drawn as: a key; a gamepad's button, rounder and of another colour; an Xbox gamepad's face buttons round
 // and of their own colours (its letters are on the DS's and on keys too).
@@ -184,6 +195,7 @@ void fairy(GlPresenter& gl, const MenuArt& art, float cx, float cy, float scale,
 
 }  // namespace
 
+// The public caps (controls_page.hpp): a cap kBox high, its middle at cy.
 float cap_width(const GlPresenter& gl, float scale, const std::string& name) { return key_width(gl, scale, name); }
 void draw_cap(GlPresenter& gl, float x, float cy, float scale, const std::string& name, const Binding& b, bool lit) {
     key_cap(gl, {x, cy - kBox * scale / 2, key_width(gl, scale, name), kBox * scale}, scale, name, cap_of(b), lit ? Look::Lit : Look::Plain);
@@ -248,6 +260,7 @@ namespace {
 // ---- names ----------------------------------------------------------------------------------------------------------
 const std::string kUpDown[] = {"\x81", "\x82", "\x83", "\x84"};
 
+// A key's name: what set_key_label() gave it, else its letter, digit or name (in the menu's language).
 std::string key_name(int sc) {
     {
         std::lock_guard<std::mutex> lock(g_labels_mutex);
@@ -307,6 +320,7 @@ std::string key_name(int sc) {
     }
 }
 
+// A gamepad button's name as written on the gamepad of the style set (SDL_GamepadButton `b`).
 std::string pad_button_name(int b) {
     const PadStyle style = g_pad_style.load();
     const auto by = [style](const char* xbox, const char* ps, const char* nintendo) -> std::string {
@@ -333,6 +347,7 @@ std::string pad_button_name(int b) {
     }
 }
 
+// A binding's cap: a gamepad's or a key's; the face buttons in their own colours with the Xbox style.
 Cap cap_of(const Binding& b) {
     Cap cap{b.on_pad(), 0};
     if (b.kind != Binding::Button || g_pad_style.load() != PadStyle::Xbox) return cap;
@@ -346,6 +361,7 @@ Cap cap_of(const Binding& b) {
     return cap;
 }
 
+// A half axis's name (Binding::code: axis * 2, + 1 positive): a trigger, or a stick and an arrow.
 std::string axis_name(int code) {
     const PadStyle style = g_pad_style.load();
     const int axis = code / 2;
@@ -444,6 +460,7 @@ std::string short_name(Action a) {
     }
 }
 
+// The advanced page's group heads (Line::what of a Head).
 std::string group_name(int g) {
     switch (g) {
         case 0: return tr("The DS's buttons", "Botones de la DS");
@@ -460,6 +477,7 @@ using Line = ControlsPage::Line;
 constexpr Line head_line(int g) { return {Line::Head, int8_t(g)}; }
 constexpr Line act_line(Action a) { return {Line::Act, int8_t(a)}; }
 constexpr Line help_line(int h) { return {Line::Help, int8_t(h)}; }
+// The advanced page's lines with the game's own way of playing.
 constexpr Line kLines[] = {
     head_line(0), act_line(Action::A), act_line(Action::B), act_line(Action::X), act_line(Action::Y), act_line(Action::L),
     act_line(Action::R), act_line(Action::Start), act_line(Action::Select), act_line(Action::Up), act_line(Action::Down),
@@ -494,6 +512,7 @@ constexpr Line kDirectLines[] = {
 // Whether the left stick moves Link.
 bool analog(const MenuState& s) { return s.stick || s.controls.direct; }
 
+// Within a pixel and a half of none (a label's line that may stay straight).
 bool near_edge(float v) { return std::abs(v) < 1.5f; }
 
 }  // namespace
@@ -511,6 +530,7 @@ void set_key_label(int scancode, const std::string& label) {
     g_labels[size_t(scancode)] = label;
 }
 
+// (Upper case; only printable Latin-1 the font has.)
 std::string key_label(uint32_t k, const RomFont& font) {
     if ((k >= 'a' && k <= 'z') || (k >= 0xE0 && k <= 0xFE && k != 0xF7)) k -= 0x20;
     if (k <= 0x20 || (k >= 0x7F && k <= 0xA0) || k > 0xFF) return {};
@@ -537,6 +557,7 @@ std::string binding_name(const Binding& b) {
     }
 }
 
+// (A name with an arrow in it is one only a picture says.)
 std::string key_of(const Controls& c, Action a) {
     const std::string name = binding_name(c[a][0]);
     return std::any_of(name.begin(), name.end(), is_arrow) ? std::string() : name;
@@ -553,6 +574,7 @@ void ControlsPage::used(bool pad) {
     last_device_ = int(pad);
 }
 
+// A note in the foot for kNoteMs (`a`: the action it names, if any).
 void ControlsPage::say(Note n, Action a) {
     note_ = n, note_action_ = a;
     note_until_ = now_ + kNoteMs;
@@ -573,6 +595,8 @@ void ControlsPage::ask(Action a, int slot) {
     asked_until_ = now_ + kAskMs;
 }
 
+// What was pressed while asking: Esc cancels; a key for a gamepad's slot (or the other way) is not it; else it is
+// assigned (controls.hpp's rules), and a refusal or whose it was is said in the foot. Changed: s.controls is new.
 ControlsPage::Result ControlsPage::capture(const Binding& b, MenuState& s) {
     if (!capturing()) return Result::None;
     const Action a = asked_;
@@ -598,6 +622,7 @@ ControlsPage::Result ControlsPage::capture(const Binding& b, MenuState& s) {
     return Result::Changed;
 }
 
+// A slot cleared (controls.hpp's clear()), or why not, in the foot.
 ControlsPage::Result ControlsPage::erase(Action a, int slot, MenuState& s) {
     restore_armed_ = false;
     const Refused r = clear(s.controls, a, slot);
@@ -606,6 +631,7 @@ ControlsPage::Result ControlsPage::erase(Action a, int slot, MenuState& s) {
     return Result::None;
 }
 
+// Restore all: the first time it is armed (asks again), the second it restores the defaults of the way chosen.
 ControlsPage::Result ControlsPage::restore(MenuState& s) {
     if (!restore_armed_) {
         restore_armed_ = true;
@@ -617,6 +643,7 @@ ControlsPage::Result ControlsPage::restore(MenuState& s) {
     return Result::Changed;
 }
 
+// A help line's label, its choices' names, and which is chosen now (-1: none of them, e.g. WASD changed in part).
 ControlsPage::Choices ControlsPage::help(int what, const MenuState& s) const {
     const std::string off = tr("Off", "No"), on = tr("On", "Sí"), hold = tr("Hold", "Mantener"), toggle = tr("Toggle", "Alternar");
     switch (what) {
@@ -647,6 +674,7 @@ ControlsPage::Choices ControlsPage::help(int what, const MenuState& s) const {
     }
 }
 
+// A help's choice made: into s.controls or MenuState (the stick, the mouse, the tutorial). Changed if anything did.
 ControlsPage::Result ControlsPage::choose_help(int what, int choice, MenuState& s) {
     if (what != kRestore) restore_armed_ = false;
     switch (what) {
@@ -682,6 +710,7 @@ void ControlsPage::heard(const MenuState& s) {
     if (line(row, direct_).kind == Line::Head) row++;  // (a head is never the last)
 }
 
+// The way of playing switched (each keeps its own keys); the advanced page stays on the same line in the other list.
 ControlsPage::Result ControlsPage::choose_way(bool direct, MenuState& s) {
     if (s.controls.direct == direct) return Result::None;
     const Line was = line(row, direct_);
@@ -695,6 +724,7 @@ ControlsPage::Result ControlsPage::choose_way(bool direct, MenuState& s) {
     return Result::Changed;
 }
 
+// The advanced page's chosen line moved `by` lines, over the heads; above the first, to the tabs.
 void ControlsPage::move_row(int by) {
     const int step = by < 0 ? -1 : 1;
     for (int left = std::abs(by); left > 0; left--) {
@@ -714,6 +744,7 @@ void ControlsPage::show(Action a) {
         button = a, on_tabs = false, under = kButtons;
 }
 
+// (West is Delete, a slot cleared; North nothing; the rest as the menu has them: menu_key_for, menu.hpp.)
 SDL_Scancode ControlsPage::pad_key(int b, bool by_letter) const {
     if (b == SDL_GAMEPAD_BUTTON_WEST) return SDL_SCANCODE_DELETE;
     if (b == SDL_GAMEPAD_BUTTON_NORTH) return SDL_SCANCODE_UNKNOWN;
@@ -722,6 +753,8 @@ SDL_Scancode ControlsPage::pad_key(int b, bool by_letter) const {
     return menu_key_for(b, by_letter);
 }
 
+// A key of the menu's (or a gamepad's, by pad_key): Esc goes back, Tab changes the tab, the arrows move, Enter or Space
+// changes, Delete or Backspace clears; while asking, the key is the answer. Back: leave the page.
 ControlsPage::Result ControlsPage::key(SDL_Scancode k, MenuState& s) {
     heard(s);
     if (capturing()) return capture(Binding::key(k), s);
@@ -803,6 +836,7 @@ ControlsPage::Result ControlsPage::key(SDL_Scancode k, MenuState& s) {
 }
 
 // ---- where things are ------------------------------------------------------------------------------------------------
+// The page's parts for a window w x h (pixels): the panel, the head with its tabs and device caps, the body, the foot.
 ControlsPage::Frame ControlsPage::frame(float w, float h) {
     Frame f;
     f.u = std::max(0.1f, std::min(w / 1600.0f, h / 900.0f));
@@ -830,6 +864,8 @@ ControlsPage::Frame ControlsPage::frame(float w, float h) {
     return f;
 }
 
+// The simple page's console: the model and colour the frame setting draws (else model 1), scaled into the body with
+// room for labels at both sides; its buttons (console_buttons.hpp), and each label's place and its line to its button.
 ControlsPage::Ds ControlsPage::ds(const Frame& f, const MenuState& s) {
     Ds d;
     const bool drawn = s.frame == Surround::Ds || s.frame == Surround::Mixed;
@@ -942,6 +978,7 @@ std::array<Rect, 2> ControlsPage::ways(const Frame& f, const Rect& r) {
 }
 
 namespace {
+// The simple page's two lists beside the lid, six lines a side: with the game's own way, and with the new one.
 constexpr Action kMoveList[2][12] = {
     {Action::Swap, Action::Stack, Action::Fullscreen, Action::Shout, Action::Blow, Action::Lid,
      Action::Pause, Action::Settings, Action::SaveState, Action::LoadState, Action::Continue, Action::FastForward},
@@ -957,6 +994,7 @@ int ControlsPage::move_line_of(Action a, bool direct) {
         if (kMoveList[direct ? 1 : 0][i] == a) return i;
     return -1;
 }
+// The lists' panels (in d.left and d.right) and their lines, below a line for the list's head.
 ControlsPage::MoveLists ControlsPage::move_lists(const Frame& f, const Ds& d) {
     MoveLists m;
     for (const int side : {0, 1}) {
@@ -970,6 +1008,8 @@ ControlsPage::MoveLists ControlsPage::move_lists(const Frame& f, const Ds& d) {
     return m;
 }
 
+// The advanced page's list: how many lines fit and how high, where it is scrolled to (the chosen line in the middle while
+// follow_), the names' column, the four slots' cells and the scroll bar.
 ControlsPage::List ControlsPage::list(const Frame& f) const {
     List l;
     const Rect& b = f.body;
@@ -987,6 +1027,7 @@ ControlsPage::List ControlsPage::list(const Frame& f) const {
     return l;
 }
 
+// Line `i`'s place on the screen; empty when it is scrolled out of sight.
 Rect ControlsPage::line_at(const Frame& f, const List& l, int i) const {
     const Rect& b = f.body;
     if (i < l.scroll || i >= l.scroll + l.visible) return {};
@@ -1003,6 +1044,7 @@ std::array<Rect, size_t(ControlsPage::kMostChoices)> ControlsPage::help_chips(co
     return out;
 }
 
+// The slot (0-3) whose cell is under x, a little either side counted; -1: none.
 int ControlsPage::slot_under(const Frame& f, const List& l, float x) const {
     for (int i = 0; i < kSlotCount; i++)
         if (x >= l.cells[size_t(i)].x - 3.0f * f.u && x < l.cells[size_t(i)].x + l.cells[size_t(i)].w + 3.0f * f.u) return i;
@@ -1047,6 +1089,9 @@ bool ControlsPage::hover(float x, float y, float w, float h, const MenuState& s)
     return row != was_row || col != was_col || on_tabs != was_tabs || button != was_button || under != was_under;
 }
 
+// A click at window pixel (x, y): a tab; on the advanced page a slot asks for a key (right: clears it), a help's chip is
+// chosen, the bar scrolls; on the simple page the chosen button asks (right: clears its first key), the ways, Restore.
+// While asking, a right click is the answer.
 ControlsPage::Result ControlsPage::click(float x, float y, float w, float h, MenuState& s, bool right) {
     const bool was_asking = capturing();
     const Action was = asked_;
@@ -1113,6 +1158,7 @@ ControlsPage::Result ControlsPage::click(float x, float y, float w, float h, Men
     return Result::None;
 }
 
+// The advanced page scrolled three lines a notch; the list stops following the chosen line.
 void ControlsPage::wheel(float delta_y, float w, float h) {
     if (tab != kAdvanced || capturing() || delta_y == 0) return;
     const List l = list(frame(w, h));
@@ -1121,6 +1167,7 @@ void ControlsPage::wheel(float delta_y, float w, float h) {
 }
 
 // ---- drawing ---------------------------------------------------------------------------------------------------------
+// The whole page over the window: the sea, the panel, the title and tabs, the tab's body, and the foot's note or hints.
 void ControlsPage::draw(GlPresenter& gl, const MenuState& s, float w, float h, const MenuArt& art) const {
     direct_ = s.controls.direct;
     const Frame f = frame(w, h);
@@ -1269,6 +1316,7 @@ void key_row(GlPresenter& gl, const Rect& room, float scale, const Slots& keys, 
 }
 }  // namespace
 
+// The advanced page: the column heads, then each visible line (a group's head, an action's four slots, a help's chips).
 void ControlsPage::draw_advanced(GlPresenter& gl, const Frame& f, const MenuState& s, const MenuArt& art) const {
     const float u = f.u, t = std::max(1.0f, u);
     const List l = list(f);
@@ -1346,6 +1394,7 @@ void ControlsPage::draw_advanced(GlPresenter& gl, const Frame& f, const MenuStat
         if (const Rect r = line_at(f, l, row); r.h > 0) fairy(gl, art, r.x + 9.0f * f.text, r.y + r.h / 2, f.text, u);
 }
 
+// The simple page: the console with its labels, the device caps, the lists beside the lid, the ways and Restore.
 void ControlsPage::draw_simple(GlPresenter& gl, const Frame& f, const MenuState& s, const MenuArt& art) const {
     const float u = f.u, t = std::max(1.0f, u);
     const Ds d = ds(f, s);

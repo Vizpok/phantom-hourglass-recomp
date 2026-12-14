@@ -7,12 +7,15 @@
 
 namespace ph {
 
+// Decides, frame by frame, whether the mouse cursor should be hidden; the caller shows or hides it.
 class CursorHide {
 public:
     static constexpr float kMoved = 6;       // so far it is moved, and not just shaken by the table
     static constexpr uint64_t kStays = 1500; // ms it stays then, whatever the gamepad does
 
     // Whether a gamepad is used now, and where the mouse is. True: the cursor is hidden.
+    // (x, y: screen pixels; `now`: ms. It hides only once the mouse has been still kStays ms, and shows again when moved
+    // more than kMoved.)
     bool frame(bool pad, float x, float y, uint64_t now) {
         if (hidden_ && std::hypot(x - x_, y - y_) > kMoved) hidden_ = false, moved_ = now;
         if (!hidden_) {

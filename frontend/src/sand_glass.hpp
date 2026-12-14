@@ -30,11 +30,14 @@ inline std::string sand_clock(uint32_t frames) {
 class SandMotion {
 public:
     static constexpr uint64_t kTurn = 700, kStill = 500;  // milliseconds: to turn it; without a change, it is stopped
+    // How to draw it now (falls: the sand runs through the neck).
     struct Look {
         float above = 0;    // of the sand, 0..1, in the upper bulb
         bool falls = false;
         float turn = 0;     // of the picture: 0..1 of half a turn, while it is turned over (its sand as it was, then)
     };
+    // Once a frame: the sand left and the whole of it (the game's, in frames), and `now` in milliseconds. It goes while
+    // `left` keeps dropping (kStill ms without a drop: stopped).
     Look frame(uint32_t left, uint32_t total, uint64_t now) {
         left = std::min(left, total);
         if (total != total_) known_ = false;  // (another hourglass: a state, a file; more sand for it)
@@ -62,6 +65,8 @@ private:
     uint64_t went_ = 0, from_ = 0;
 };
 
+// The hourglass's picture with any amount of sand: build() finds, in two of the game's pictures, the glass's inside (by
+// colour: green glass, yellow sand) and orders its pixels into grains to fill; picture() draws it.
 class SandGlass {
 public:
     // From the pictures with the least and the most sand (alike but for it). False when they are not the hourglass.
@@ -182,10 +187,12 @@ public:
     }
 
 private:
+    // A pixel of sand: where, and its colour (in the atlas's 0xAABBGGRR, whatever its name says).
     struct Grain {
         int x, y;
         uint32_t argb;
     };
+    // Channels of an atlas pixel, and the colour tests that tell the glass (green) and the sand (yellow) apart.
     static int r(uint32_t p) { return int(p & 0xFF); }
     static int g(uint32_t p) { return int(p >> 8 & 0xFF); }
     static int b(uint32_t p) { return int(p >> 16 & 0xFF); }

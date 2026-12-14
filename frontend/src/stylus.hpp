@@ -2,6 +2,8 @@
 // A mouse has none -- past the picture's edge the touch ended and Link stopped -- so it is given one: the mouse kept
 // on the touch screen (the system stops it at the edge, as the frame would), and a touch that began on the screen
 // stays on it, at the nearest edge, until it is let go.
+// Stylus clamps a press onto the touch screen; mouse_frame() says where the system should keep the mouse. Rect and Views:
+// layout.hpp. (No SDL: tests/test_stylus.cpp.)
 #pragma once
 
 #include <algorithm>
@@ -28,6 +30,7 @@ inline const Rect* touch_screen(const Views& v) {
     return v.bottom_shown && v.small_layer != 1 && v.bottom.w > 0 && v.bottom.h > 0 ? &v.bottom : nullptr;
 }
 
+// A mouse press as a touch: one that began on the touch screen stays on it (clamped to its edge) until let go.
 class Stylus {
 public:
     // The press under way is no touch, until it is let go: it did something else (swapped the screens, closed the
@@ -50,6 +53,7 @@ private:
     bool ignored_ = false;
 };
 
+// A rectangle in window points (whole numbers, as the system's mouse confinement takes it).
 struct PointRect {
     int x = 0, y = 0, w = 0, h = 0;
     bool operator==(const PointRect&) const = default;

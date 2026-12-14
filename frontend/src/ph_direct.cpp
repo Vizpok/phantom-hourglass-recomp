@@ -1,4 +1,9 @@
 // The "new" controls: the hooks (ph_direct.hpp).
+// Three parts: the game's addresses and helpers that read it or call into it (Guest, pick_actor, pick_tile, keep_lock,
+// turn_items, look_for_chests, turn_view); the public functions of ph_direct.hpp, which only read the state `g`; and the
+// extern "C" ph_direct_* hooks that config/<code>/hooks.txt places in PlayerControl and PlayerLink. Rules that need no
+// game are in direct_rules.hpp. Depends on the recompiler's CPU (ntr/recomp.h: NtrCpu, ntr_rd*/ntr_wr*, ntr_call).
+// Positions are the game's 20.12 fixed point (0x1000 = 1 unit, about a tile); angles 0x10000 a turn.
 #include "ph_direct.hpp"
 
 #include <algorithm>
@@ -50,6 +55,8 @@ constexpr uint32_t kSounds = 0x020EEC9C;       // (AZEE: 0x60 lower too)
 constexpr uint32_t kProject = 0x01FFE468;      // camera->func_01ffe468(Vec3p*, s32* x, s32* y, 0) (ITCM: both the same)
 uint32_t g_ov0 = 0;  // what is taken from overlay 0's
 
+// Everything the controls remember between the game's frames: the last Input, the moves pending, what the hooks learned of
+// Link this frame (for the public functions), and the lock-on. One instance, `g`; `frame` counts frame() calls.
 struct State {
     Input in;
     Pending moves;
@@ -103,16 +110,20 @@ struct State {
     uint64_t items_frame = 0;
 } g;
 
+// The PH_DIRECT_LOG environment variable set: what the controls do is written to stderr.
 bool log_on() {
     static const bool on = std::getenv("PH_DIRECT_LOG") != nullptr;
     return on;
 }
 
+// A pointer into the DS's main RAM (0x02000000-0x023FFFFF); the game's 20.12 fixed point to units and back.
 bool main_ram(uint32_t a) { return a >= 0x02000000u && a < 0x02400000u; }
 float units(uint32_t q20) { return float(int32_t(q20)) / 4096.0f; }
 uint32_t q20(float v) { return uint32_t(int32_t(std::lround(v * 4096.0f))); }
 
 // The guest's functions, called in the middle of one of its own: its registers and flags as they were afterwards.
+// Built in a hook, it saves the CPU, moves the stack pointer kRoom bytes down for scratch space, and restores r0-r15 and
+// the flags when it goes out of scope.
 class Guest {
 public:
     explicit Guest(NtrCpu* c) : c_(c), kept_(*c) { c_->r[13] -= kRoom; }
@@ -122,8 +133,12 @@ public:
     }
     Guest(const Guest&) = delete;
     Guest& operator=(const Guest&) = delete;
+    // A guest address in the scratch space, `at` bytes in (for the Vec3p, TilePos and outputs passed by pointer).
     uint32_t scratch(uint32_t at) const { return kept_.r[13] - kRoom + 0x10u + at; }  // (under it, a fifth argument's word)
+    // The next call's fifth argument (on the stack, as the ARM calling convention has it).
     void fifth(uint32_t v) { ntr_wr32(c_, c_->r[13], v); }
+    // Calls the game's function at `f` (an AZEP address; from 0x02000000 up, g_ov0 lower in AZEE) with r0-r3; returns r0.
+    // call_at: `f` as it is in the running release.
     uint32_t call(uint32_t f, uint32_t r0, uint32_t r1 = 0, uint32_t r2 = 0, uint32_t r3 = 0) {
         return call_at(f < 0x02000000u ? f : f - g_ov0, r0, r1, r2, r3);
     }
@@ -150,6 +165,7 @@ int choices(NtrCpu* c) {
     return there(list) ? int(int16_t(ntr_rd16(c, list + kListCount))) : 0;
 }
 
+// Whether the stylus's orders are Link's now (kTakesOrders, asked of PlayerControl `control`).
 bool takes_orders(NtrCpu* c, uint32_t control) {
     Guest guest(c);
     return guest.call(kTakesOrders, control, 1, 1) != 0;
@@ -166,6 +182,7 @@ bool on_foot(NtrCpu* c) {
     return true;
 }
 
+// The controls are on and the stick is out of its dead zone.
 bool pushed() { return g.in.on && speed_of(g.in.x, g.in.y, g.in.dead) != 0; }
 
 // Where the stick points, in the game's world: on the screen, turned as the camera is (PlayerControl's own way with the
@@ -175,9 +192,11 @@ uint16_t stick_angle() { return uint16_t(angle_of(g.in.x, g.in.y) + g.view_yaw);
 uint16_t aim(NtrCpu* c) { return pushed() ? stick_angle() : ntr_rd16(c, kPlayerAngle); }
 uint16_t aim_attack(NtrCpu* c) { return g.locked ? g.lock_angle : aim(c); }
 
+// Where a place is from Link, in units: ahead of him, to his side and above, as he would face at `angle`.
 struct Around {
     float forward, side, height;
 };
+// `pos`: a guest Vec3p (20.12) such as an actor's kPos; measured from kPlayerPos.
 Around around(NtrCpu* c, uint32_t pos, uint16_t angle) {
     const float dx = units(ntr_rd32(c, pos) - ntr_rd32(c, kPlayerPos)), dy = units(ntr_rd32(c, pos + 4) - ntr_rd32(c, kPlayerPos + 4)),
                 dz = units(ntr_rd32(c, pos + 8) - ntr_rd32(c, kPlayerPos + 8));
@@ -185,6 +204,8 @@ Around around(NtrCpu* c, uint32_t pos, uint16_t angle) {
     return {dx * s + dz * k, dx * k - dz * s, dy};
 }
 
+// Sends Link to an actor, or to a tile, as a tap on it would: PlayerControl's follow fields are set, and g.ours marks
+// the errand as the controls'.
 void go_to_actor(NtrCpu* c, uint32_t control, uint32_t actor) {
     ntr_wr32(c, control + kFollowRef, ntr_rd32(c, actor + kRef));
     ntr_wr32(c, control + kFollowRef + 4, ntr_rd32(c, actor + kRef + 4));
@@ -206,6 +227,8 @@ void go_to_tile(NtrCpu* c, uint32_t control, uint16_t tile) {
 }
 
 // The actor Link would act on, or the enemy he would go for.
+// Walks the ActorManager's list for live, visible, touchable actors of the kind wanted, scores each (act_score or
+// target_score) and keeps the lowest that the game's kActorKindOk accepts. Returns its address (0: none); `best`: its score.
 uint32_t pick_actor(NtrCpu* c, uint32_t control, bool enemies, float& best) {
     const uint32_t manager = ntr_rd32(c, kActorManager);
     best = -1;
@@ -230,6 +253,8 @@ uint32_t pick_actor(NtrCpu* c, uint32_t control, bool enemies, float& best) {
 }
 
 // The thing of the map's (a sign, a pot, a chest) in the tiles before Link.
+// Probes 12 points ahead (three directions, four distances), asks the MapManager for the object at each, and keeps the best
+// act_score that kTileKindOk accepts. True: found; `tile` its TilePos, `best` its score.
 bool pick_tile(NtrCpu* c, uint32_t control, uint16_t& tile, float& best) {
     const uint32_t map = ntr_rd32(c, kMapManager);
     best = -1;
@@ -264,12 +289,14 @@ bool actor_there(NtrCpu* c, uint32_t a) { return main_ram(a) && ntr_rd8(c, a + k
 // Eox (Goron Island's boss) is beaten with the hammer: on one of the four catapults on the floor it sends Link up beside
 // him, and from up there the hammer flies to his red bolts. Both are actors of a kind of their own; the bolts are up on him.
 constexpr uint32_t kHammerPoint = 7, kEoxCourse = 47;
+// The map loaded is Eox's arena (the MapManager's course, kEoxCourse).
 bool at_eox(NtrCpu* c) {
     const uint32_t map = ntr_rd32(c, kMapManager), course = main_ram(map) ? ntr_rd32(c, map) : 0;
     return main_ram(course) && ntr_rd32(c, course) == kEoxCourse;
 }
 bool bolt(NtrCpu* c, uint32_t a) { return units(ntr_rd32(c, a + kPos + 4)) > 1.5f; }  // (a catapult: on the floor)
 // Where a place is on the touch screen; false: not on it.
+// `pos`: a guest Vec3p, projected by the game's own camera (kProject); x, y in DS pixels (256 x 192).
 bool on_screen(NtrCpu* c, uint32_t pos, int& x, int& y) {
     Guest guest(c);
     const uint32_t scene = ntr_rd32(c, kCamera), camera = main_ram(scene) ? guest.call(kCameraOf, scene) : 0;
@@ -281,11 +308,13 @@ bool on_screen(NtrCpu* c, uint32_t pos, int& x, int& y) {
     x = int(int32_t(ntr_rd32(c, px))), y = int(int32_t(ntr_rd32(c, py)));
     return x >= 0 && x < 256 && y >= 0 && y < 192;
 }
+// A bolt or a catapult of Eox's, there, drawn and on the screen.
 bool hammer_point_there(NtrCpu* c, uint32_t a) {
     int x, y;
     return actor_there(c, a) && ntr_rd32(c, a + kKind) == kHammerPoint && ntr_rd8(c, a + kVisible) && on_screen(c, a + kPos, x, y);
 }
 // Any of the bolts to be seen (`other`: not the last one, if there is another); none, the nearest catapult.
+// (A bolt is picked at random.) True: found, and g.lock_ref is now its reference.
 bool look_for_hammer_point(NtrCpu* c, bool other) {
     const uint32_t manager = ntr_rd32(c, kActorManager);
     if (!main_ram(manager)) return false;
@@ -315,6 +344,8 @@ bool look_for_hammer_point(NtrCpu* c, bool other) {
     g.lock_hammer = true;
     return true;
 }
+// The enemy to lock on to: the lowest lock_score of the visible ones (`other`: not the one locked last). At Eox, a hammer
+// point instead. True: found, and g.lock_ref is now its reference.
 bool look_for_lock(NtrCpu* c, bool other) {
     if (at_eox(c)) return look_for_hammer_point(c, other);
     g.lock_hammer = false;
@@ -337,6 +368,10 @@ bool look_for_lock(NtrCpu* c, bool other) {
     g.lock_ref[0] = ntr_rd32(c, found + kRef), g.lock_ref[1] = ntr_rd32(c, found + kRef + 4);
     return true;
 }
+// Once a frame of the game's, from ph_direct_frame: the lock-on while its button is held. A new press picks one (pressed
+// again within 45 frames of letting go: the next one); one lost (gone, too far: kLockLost) is replaced while held. Then it
+// fills g.lock_angle, g.lock_far, and its place on the screen (g.lock_x/y, g.lock_top; g.lock_seen), and at Eox how far
+// the hammer still is from it (g.hammer_far).
 void keep_lock(NtrCpu* c) {
     const bool began = g.in.lock && !g.lock_held;
     if (g.lock_held && !g.in.lock) g.lock_left = g.frame;
@@ -485,8 +520,11 @@ void turn_view(NtrCpu* c) {
 
 }  // namespace
 
+// The release running: AZEP (Europe) as the addresses above are, or AZEE, whose overlay 0 is 0x60 lower.
 void set_release(bool europe) { g_ov0 = europe ? 0u : 0x60u; }
 
+// Takes this frame's Input before the game's frame: the moves pressed become pending (kept kKept frames), the rub is
+// measured, and Act let go of a statue held becomes a short tap. Off, the pending moves and the stick are cleared.
 void frame(const Input& in) {
     g.frame++;
     g.moves.frame();
@@ -540,6 +578,11 @@ bool link_at(int& x, int& y, uint16_t& angle) {
 
 using namespace ph::direct;
 
+// ---- the hooks (config/<code>/hooks.txt) ------------------------------------------------------------------------------
+// Each is given the guest CPU with the hooked function's arguments in r0-r3 (r0: `this`; a PlayerControl for its methods). "before"
+// hooks return nothing; "instead" hooks return 0 to let the game's own body run, or 1 having put its answer in r0 (and
+// any outputs through its pointers).
+
 // PlayerLink::func_ov014_0213f37c, after all of Link's update: locked on, he looks at what he is locked on to, and the way he
 // walks is kept for the next (ph_direct_frame).
 extern "C" void ph_direct_face(NtrCpu* c) {
@@ -549,6 +592,8 @@ extern "C" void ph_direct_face(NtrCpu* c) {
 }
 
 // PlayerControl::func_ov00_020af538(bool, u8): its update, every frame of the game's.
+// Here the state the public functions read is gathered (control, at sea, the camera's yaw, the lock-on, what is near, the
+// item, the hook's rope, what he carries, where he is on the screen), and a fresh push of the stick cancels his errand.
 extern "C" void ph_direct_frame(NtrCpu* c) {
     g.heard = g.frame;
     const uint32_t control = c->r[0];
@@ -769,6 +814,8 @@ extern "C" int ph_direct_tap(NtrCpu* c) {
 // PlayerControl::func_ov00_020b049c(Vec3p* out, bool): thrown there; func_ov00_020b05e8(Vec3p* out): put down there.
 // From Link, in the game's units.
 namespace {
+// Both, from Act (`thrown` units away) or Roll (`put` away), the way he aims; thrown with a lock-on, as far as it is
+// (1.3 to 5). Writes the Vec3p offset (20.12, y 0) to r1's.
 int drop(NtrCpu* c, float thrown, float put) {
     const bool act = g.moves.has(Move::Act), roll = g.moves.has(Move::Roll);
     if (!g.in.on || g.at_sea || (!act && !roll) || !takes_orders(c, c->r[0])) return 0;

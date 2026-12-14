@@ -1,5 +1,6 @@
 // A file written whole or not at all: through a temporary one beside it, so a crash, a full disk or a file that may not
 // be changed never leaves a half-written save (nor the temporary one).
+// Header only, standard library only (tests/test_controls.cpp).
 #pragma once
 
 #include <cstdint>
@@ -9,6 +10,8 @@
 
 namespace ph {
 
+// Writes `data` to `p` (creating its folders) via `p` + ".tmp", renamed over `p` once it is all there. True: written;
+// false: `p` is as it was and the temporary file is gone.
 inline bool write_file_atomic(const std::filesystem::path& p, const std::vector<uint8_t>& data) {
     std::error_code ec;
     std::filesystem::create_directories(p.parent_path(), ec);

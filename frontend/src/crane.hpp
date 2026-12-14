@@ -12,6 +12,8 @@
 
 namespace ph {
 
+// The crane's lever held by a stylus the sticks steer (this file's header). main.cpp reads In's lever and gear from the
+// game (the actor at 0x027E0F90, +0x32C along, +0x330 above/below) and plays the Touch it gives.
 class CraneSticks {
 public:
     static constexpr int kMiddle = 128, kLever = 179, kEnd = 49;  // the lever's place, DS pixels, and how far it goes to each side
@@ -25,9 +27,12 @@ public:
         bool active = false;    // the hunt, and it can be moved
         int lever = 0, gear = 0;  // the game's: along (-kEnd..kEnd), and above or below (< 0 slow, > 0 fast)
         float along = 0, speed = 0;  // the sticks, -1..1 (speed: down is fast)
+        // (dead: the left stick's dead zone)
         float dead = 0.22f;
     };
 
+    // Once a frame: where the stylus is on the touch screen (DS pixels), or up. It lets go when the game's lever does not
+    // follow (kLost frames), and when the sticks rest (kRests frames).
     Touch frame(const In& in) {
         if (!in.active) {
             *this = {};
@@ -73,6 +78,7 @@ class HelmSticks {
 public:
     static constexpr int kMiddle = 128, kTop = 165, kHalf = 45;  // the stroke, DS pixels: along the wheel's top
     static constexpr int kLift = 2;                              // frames the stylus is up between strokes
+    // Once a frame: whether the wheel is Link's, the left stick's x (-1..1) and its dead zone. The stylus (DS pixels), or up.
     Touch frame(bool active, float x, float dead) {
         if (!active || std::abs(x) <= dead) {
             at_ = -1, up_ = 0;

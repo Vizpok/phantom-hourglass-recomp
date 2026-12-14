@@ -6,6 +6,7 @@
 
 namespace ph {
 
+// Splits the Start action in two: a tap passed on to the game (late, for kTap ms), or a hold of kHold ms for the menu.
 class StartHold {
 public:
     static constexpr uint64_t kHold = 1500, kTap = 110;  // milliseconds: held so long; pressed for the game so long
@@ -14,6 +15,7 @@ public:
         bool menu = false;   // the menu is to open
         float part = 0;      // of the time to hold it, gone
     };
+    // Once a frame, `now` in milliseconds.
     // `held`: the button; `mine`: it is the game's (no menu is open).
     Out update(bool held, bool mine, uint64_t now) {
         Out out;

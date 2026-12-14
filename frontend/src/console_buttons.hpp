@@ -6,11 +6,13 @@
 
 namespace ph::console {
 
+// One button's box on a console model, in the same DS-pixel frame as kModels (centre and half extents).
 struct Button {
     float x, y;    // its centre
     float hw, hh;  // half its size
 };
 constexpr int kButtonCount = 12;
+// kButtons[model][key]: model as in kModels, key as in ntr::Key (A B Select Start Right Left Up Down R L X Y).
 constexpr Button kButtons[kModelCount][kButtonCount] = {
     // the DS: A B Select Start, Right Left Up Down, R L X Y
     {{591, 413, 14.2f, 14.2f}, {557, 447, 14.2f, 14.2f}, {530, 326, 18, 6.4f}, {576, 326, 18, 6.4f},

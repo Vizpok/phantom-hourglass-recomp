@@ -1,4 +1,6 @@
 // The menu's and the notices' language: English, or (Latin American) Spanish when the game's language is Spanish.
+// set_ui_spanish() / ui_spanish() hold the choice; tr() picks the text. Header only, standard library only (menu.hpp,
+// achievements.cpp; tests/test_achievements.cpp).
 #pragma once
 
 #include <atomic>
@@ -6,6 +8,7 @@
 
 namespace ph {
 
+// Whether tr() answers in Spanish: set by main.cpp from the game's language, at start and when the setting changes.
 inline std::atomic<bool> g_ui_spanish{false};
 inline void set_ui_spanish(bool on) { g_ui_spanish = on; }
 inline bool ui_spanish() { return g_ui_spanish; }

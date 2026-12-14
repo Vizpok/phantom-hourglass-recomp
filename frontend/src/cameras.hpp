@@ -16,6 +16,7 @@ struct Camera {
 };
 
 // The two go on with each other: one picture. (Each is the game's of another frame: one that moves is a little behind.)
+// True when the eyes (from each matrix's translation) are within kNear and their right axes nearly parallel (cosine >= kAlike).
 inline bool one_picture(const Camera& a, const Camera& b) {
     const auto at = [](const Camera& c, int row, int column) { return float(c.m[size_t(row * 3 + column)]) / 4096.0f; };
     float apart = 0, right = 0;
@@ -33,7 +34,9 @@ inline bool one_picture(const Camera& a, const Camera& b) {
 // from one to the other does it say so (as such a scene ends the cameras are already the next one's), and a few times alike.
 class TwoPictures {
 public:
+    // kAgree: turns in a row on which two() says otherwise, to change the answer.
     static constexpr int kAgree = 6;
+    // Once a frame: whether both screens are in 3D (dual_3d.hpp), and whether engine A is on top. True: two pictures.
     template <class Two>  // two(): as the cameras are now
     bool frame(bool dual_3d, bool engine_a_top, Two two) {
         const bool turned = engine_a_top != top_;

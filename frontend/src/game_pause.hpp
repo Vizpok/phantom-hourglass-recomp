@@ -5,8 +5,11 @@
 
 namespace ph {
 
+// A small state machine (Idle, Opening, Held, Closing) that presses the game's Start for it, kPress frames at a time,
+// while the port's menu opens and closes. All timings are in frames.
 class GamePause {
 public:
+    // What to do with the game this frame.
     struct Step {
         bool start = false;  // Start is pressed this frame
         bool run = false;    // the game runs this frame though the menu is open

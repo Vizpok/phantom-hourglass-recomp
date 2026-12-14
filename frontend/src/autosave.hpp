@@ -5,6 +5,8 @@
 
 namespace ph {
 
+// Counts the seconds actually played and says when an autosave is due; the caller takes the state and reports back
+// (restart / failed).
 class AutoSave {
 public:
     static constexpr double kAlone = 60;  // seconds without a button or a touch: nobody is playing

@@ -1,4 +1,7 @@
 // The new controls' rules (ph_direct.hpp), what of them does not need the game: the tests check them.
+// The moves (Move, move_bit), angles and speeds from a stick, Rub (rubbing the stylus), Pending (presses kept for the game),
+// and the scores that choose what Link acts on, targets or locks on to. Header only, standard library only
+// (tests/test_controls.cpp).
 #pragma once
 
 #include <algorithm>
@@ -9,6 +12,7 @@
 
 namespace ph::direct {
 
+// The things a button makes Link do; Input::pressed holds them as move_bit()s.
 enum class Move : uint8_t {
     Slash,   // the sword, to one side and then the other
     Thrust,  // straight ahead; with an enemy there, a little away, a jump at it (as tapping it does)
@@ -22,6 +26,7 @@ constexpr int kMoves = int(Move::Count);
 constexpr uint32_t move_bit(Move m) { return 1u << int(m); }
 
 // The game's angles: a turn is 0x10000, 0 down, 0x4000 right, 0x8000 up.
+// (angle_of: the way a stick points, x right, y down.)
 uint16_t angle_of(float x, float y);
 // How fast, of 0x1000: none inside the dead zone, a walk just past it, a run near the edge.
 uint32_t speed_of(float x, float y, float dead);
@@ -33,6 +38,7 @@ class Rub {
 public:
     static constexpr float kEnough = 0.16f;
     // A frame: where the sticks are, and whether a button went down.
+    // (It adds up how much they moved, decaying each frame; fast(): enough of it to count as rubbing.)
     void frame(float lx, float ly, float rx, float ry, bool pressed) {
         const float moved = std::hypot(lx - lx_, ly - ly_) + std::hypot(rx - rx_, ry - ry_);
         const float held = std::max(0.0f, std::hypot(lx, ly) - 0.25f) + std::max(0.0f, std::hypot(rx, ry) - 0.25f);
@@ -49,6 +55,8 @@ private:
 class Pending {
 public:
     static constexpr int kKept = 14;  // frames: a button pressed a little early still counts
+    // press: move_bit()s just pressed, each kept kKept frames; frame: once a frame, they age; has / take: whether one is
+    // pending (take also clears it, and says whether it was).
     void press(uint32_t moves);
     void frame();
     bool has(Move m) const { return left_[size_t(m)] > 0; }
@@ -61,6 +69,7 @@ private:
 
 // Of what is around Link, the one he would act on: the lowest score, or < 0 for one out of reach. `forward` and `side`:
 // how far it is ahead of him and to his side, in the game's units (a tile is 1).
+// act_score: what Act reaches (within 2.2, ahead); target_score: the enemy Target goes for (within 5.5, ahead first).
 float act_score(float forward, float side, float height);
 float target_score(float forward, float side, float height);
 // And of the enemies, the one to lock on to: any way round him, the ones ahead before.

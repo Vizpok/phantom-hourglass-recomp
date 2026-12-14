@@ -9,8 +9,11 @@
 
 namespace ph {
 
+// Picks the next tutorial line from what the player has at hand (Seen), and says how to show it (Show). What was told is
+// kept as a bit mask a device (keyboard, gamepad), for the caller to store. Times are in seconds.
 class Tutorial {
 public:
+    // The lines, in the order they are offered; a Step's bit (bit()) is its place in the masks.
     enum Step : uint8_t {
         // The new way of playing (ph_direct.hpp).
         Move, Act, Slash, Thrust, Spin, Lock, Item, Bomb, Turn, Sea, Pen,
@@ -24,6 +27,7 @@ public:
     };
     static constexpr uint32_t bit(Step s) { return 1u << int(s); }
 
+    // What the player has and does this frame.
     struct Seen {
         bool playing = false;     // the game is the player's now
         bool pad = false;         // with a gamepad
@@ -38,6 +42,7 @@ public:
         uint32_t did = 0;         // the steps' things, done this frame
         uint32_t skip = 0;        // the steps whose keys are nobody's
     };
+    // The line to draw this frame, if any.
     struct Show {
         Step step = Count;        // Count: nothing
         bool pad = false;         // for which device
@@ -57,6 +62,8 @@ public:
     uint32_t told(bool pad) const { return told_[pad ? 1 : 0]; }
     void again() { start(0, 0); }
 
+    // Once a frame, `dt` seconds long (clamped to 0.1): the line to show. A line that is no longer of the device, of the
+    // way of playing or of the place is dropped untold; one that has gone is added to told().
     Show frame(const Seen& s, float dt) {
         dt = std::clamp(dt, 0.0f, 0.1f);
         if (step_ != Count && (s.pad != pad_ || !of_way(step_, s.direct) || !of_place(step_, s))) {  // (the other device, the other way: its own, then)
@@ -94,6 +101,7 @@ private:
         return s >= Touch || s == Pen || (s == Sea) == seen.at_sea;
     }
     bool leaving() const { return done_ >= kDone || seconds_ >= kRead; }
+    // The first step not told nor skipped, of this way and place, that is of use now (Count: none).
     Step pick(const Seen& s) const {
         for (int i = 0; i < int(Count); i++) {
             const Step step = Step(i);

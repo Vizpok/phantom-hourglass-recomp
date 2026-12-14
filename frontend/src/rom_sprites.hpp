@@ -2,6 +2,8 @@
 // metal pictures, for the decorated frame's showcase. The DS keeps them in pieces (NitroFS files, LZ77-compressed
 // NARC archives of a palette NCLR, tiles NCGR and cells NCER that place 8x8 tiles into each picture); this puts each
 // asked-for cell together as the DS would and packs them into one RGBA atlas.
+// Also the game's NFTR fonts, as a coverage atlas (RomFont). Standard library only, no SDL nor OpenGL; implementation:
+// rom_sprites.cpp, which parses the ROM's formats itself.
 #pragma once
 
 #include <array>
@@ -15,12 +17,14 @@ struct SpriteRect {
     int x = 0, y = 0, w = 0, h = 0;  // in the atlas, pixels (w 0: missing)
 };
 
+// The sprites asked for, packed into one picture.
 struct SpriteAtlas {
     int width = 0, height = 0;
     std::vector<uint32_t> rgba;     // 0xAABBGGRR, rows top down
     std::vector<SpriteRect> rects;  // one per sprite asked for, in that order
 };
 
+// One sprite to read: a NARC in NitroFS and the cell (or texture) in it.
 struct SpriteRef {
     const char* file;  // NitroFS path of the NARC, e.g. "/English/Menu/UI_main/cltItemU.bin"
     int cell;          // its cell index

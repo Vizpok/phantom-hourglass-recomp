@@ -7,6 +7,10 @@
 // each thing is when he reaches it. With nothing pressed they answer nothing and the stylus works as ever.
 //
 // All of it runs on the game's thread: frame() before each of its frames, the hooks in them.
+//
+// API: set_release() once, frame(Input) each frame, then the queries below (Link's place, the lock-on, what is near, the
+// chests) for main.cpp's drawing and its other stylus helpers. Implementation and hooks: ph_direct.cpp; game-free rules:
+// direct_rules.hpp.
 #pragma once
 
 #include <cstdint>
@@ -16,6 +20,7 @@
 
 namespace ph::direct {
 
+// The player's buttons and sticks for one frame, as main.cpp maps them.
 struct Input {
     bool on = false;           // these controls are the chosen ones, and the game is the player's
     float x = 0, y = 0;        // the stick, -1..1, y down
@@ -28,6 +33,7 @@ struct Input {
     bool stop = false;         // an item has been used: what its stylus sent him to is not to be gone to
     int items = 0;             // the items turned to: so many on, or back (with the controls on or not)
 };
+// Before each of the game's frames: this frame's input (presses are kept a few frames for the hooks: Pending).
 void frame(const Input& in);
 
 // Whether the game module has the hooks, as heard in the last second of play. (One built before them does not.)
@@ -51,6 +57,7 @@ bool asked();
 struct ChestMark {
     float x = 0, y = 0;
 };
+// want_chests: look for them or not; chests(): the last whole pass over the floor (empty when it is not being looked at).
 void want_chests(bool on);
 void forget_chests();  // (a state was loaded)
 const std::vector<ChestMark>& chests();
@@ -69,6 +76,8 @@ bool item_out();
 // The grappling hook, out, has caught something: the rope is stretched.
 bool hook_caught();
 
+// Which release runs (AZEP: `europe`; else AZEE, whose overlay 0 functions are 0x60 lower). ph_hooks.cpp's
+// select_release() calls it.
 void set_release(bool europe);
 
 }  // namespace ph::direct

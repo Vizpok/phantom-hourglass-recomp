@@ -16,6 +16,8 @@
 
 namespace ph {
 
+// The rod's stylus from the two sticks (this file's header). main.cpp reads the gauge from the game (the ship at
+// 0x027E0F90, +0x3C4, while it fishes) and draws what Out::ask says.
 class FishSticks {
 public:
     static constexpr int kMiddleX = 128, kMiddleY = 96, kRound = 56;  // the reel's circle, DS pixels
@@ -23,17 +25,20 @@ public:
     static constexpr float kPushed = 0.5f, kLet = 0.3f;                // a stick: pushed, and let go
     static constexpr int kLow = -25;                                   // the gauge (-50 .. 50): under this, it wants pulling
     static constexpr int kSettles = 10;                                // frames the gauge stays: what it asks for changes
+    // What the gauge asks of the player now (None: the rod is not in his hands).
     enum class Ask { None, Pull, Wind };
     struct In {
         bool active = false;  // the rod in his hands
         float lx = 0, ly = 0, rx = 0, ry = 0;  // the sticks, -1..1 (down is +)
         int gauge = 0;  // the game's: 0 while nothing is on the line
     };
+    // The stylus (DS pixels, or up), and what to tell the player (settled over kSettles frames).
     struct Out {
         Touch touch;
         Ask ask = Ask::None;
     };
 
+    // Once a frame: the stylus for the rod, and what the gauge asks for. A pull stroke wins over winding.
     Out frame(const In& in) {
         if (!in.active) {
             *this = {};

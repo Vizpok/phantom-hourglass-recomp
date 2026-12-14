@@ -1,6 +1,8 @@
 // The touch screen has two to touch it: the player (the mouse, a finger) and the analog stick or the keys that move Link,
 // which hold a stylus beside him (ph_stick.hpp). The game must see the one lifted before the other comes down: a stylus
 // that jumps from Link to a button, down all the while, is one long touch to it, and the button is not pressed.
+// Touch (a stylus on the touch screen) is also what crane.hpp, fishing.hpp and direct_touch.hpp give.
+// (No SDL and no game here: tests/test_controls.cpp.)
 #pragma once
 
 #include <algorithm>
@@ -8,12 +10,15 @@
 
 namespace ph {
 
+// A stylus on the touch screen this frame: down or not, and where.
 struct Touch {
     bool down = false;
     int x = 0, y = 0;  // DS pixels
     bool operator==(const Touch&) const = default;
 };
 
+// Merges the player's touch and the stick's stylus into the one Touch the game sees, with a lift (kGap frames) between
+// the two. Frames are the game's.
 class TouchTurns {
 public:
     // Frames without a touch between one's and the other's (the game may look every second or third).

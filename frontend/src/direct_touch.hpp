@@ -29,6 +29,7 @@ constexpr int kAimSpeeds = 5, kAimNormal = 2;
 struct AimSpeed {
     float mark, turn, pointer;
 };
+// The speeds of setting `level` (0..kAimSpeeds-1, clamped; kAimNormal the default).
 inline AimSpeed aim_speed(int level) {
     constexpr AimSpeed kSpeeds[kAimSpeeds] = {{30, 60, 90}, {46, 95, 150}, {70, 150, 250}, {105, 230, 340}, {160, 360, 460}};
     return kSpeeds[std::clamp(level, 0, kAimSpeeds - 1)];
@@ -38,6 +39,7 @@ inline AimSpeed aim_speed(int level) {
 struct ItemReach {
     float from, to;  // the stylus from Link, DS pixels: where it is put down, and where it goes if it is not moved
 };
+// Where the stylus goes for `item` (2 boomerang .. 8 hammer; others: a default).
 inline ItemReach item_reach(int item) {
     switch (item) {
         case 2: return {16, 92};   // boomerang: the way it goes
@@ -53,9 +55,12 @@ inline ItemReach item_reach(int item) {
 inline bool item_drunk(int item) { return item == 9 || item == 10; }  // (a potion needs no stylus)
 inline bool item_drawn(int item) { return item == 7; }                // (a bombchu: its way is drawn on the map, by the Pointer)
 inline bool item_turned(int item) { return item == 5; }               // (a bow: only which way)
+// item_kept: a bomb, in his hands till it is thrown or put down. (Its note fell at the end of the next line.)
 inline bool item_kept(int item) { return item == 4; }
 inline bool item_again(int item) { return item == 8; }               // (the hammer: the button again and again, a blow each)                 // (a bomb: in his hands, till it is thrown or put down)
 
+// The item button's stylus (this file's header): a state machine (Rest, Arm, Down, Kept, Tap, After, Map, Caught) that
+// holds the game's item button and puts the stylus where the item is to go. Times are in frames, places in DS pixels.
 class ItemAim {
 public:
     static constexpr int kArm = 4;       // frames he has the item out before the stylus comes down
@@ -75,6 +80,8 @@ public:
     static constexpr int kAgain = 6;     // the hammer: after a blow, frames till the next one pressed for meanwhile
     static constexpr int kWaitMost = 30; // the hammer, on its way to what he is locked on to: the stylus down so long at most
                                          // (held 40 frames, the game charges it: slower, and the next blow waits)
+    // What main.cpp knows this frame. (item: the game's ItemFlag; mx, my: the mouse; tx, ty: what he is locked on to;
+    // px, py: the Pointer; all DS pixels on the touch screen.)
     struct In {
         bool held = false;         // the item's button
         bool ready = false;        // Link takes orders
@@ -97,6 +104,7 @@ public:
         bool wait = false;         // the hammer is on its way to what he is locked on to (Eox): the stylus stays down
         bool again = false;        // locked on to one of the hammer's (Eox): it stays out after a blow, for the next
     };
+    // What to give the game, and to draw. (mx, my: the mark, DS pixels; touch: the stylus, TouchTurns's stick side.)
     struct Out {
         bool button = false;       // the game's item button
         bool took = false;         // Act was its
@@ -109,6 +117,7 @@ public:
         Touch touch;
     };
 
+    // Once a frame of the game's: the next step of the item's use.
     Out frame(const In& in) {
         bool took = false, cancelled = false;
         switch (step_) {
@@ -219,14 +228,19 @@ public:
         if (step_ == Step::Down && t_ > 0) out.touch = there();
         return out;
     }
+    // busy: an item is being used; drop: forget it at once (main.cpp: when the new controls are off).
     bool busy() const { return step_ != Step::Rest; }
     bool drawing() const { return step_ == Step::Map && again_ && t_ >= kMapDown; }  // (a bombchu's way: the Pointer's)
     void drop() { step_ = Step::Rest; }
 
 private:
+    // Rest: nothing; Arm: the button held, waiting for the item out; Down: the stylus down, moved; Kept: a bomb in his
+    // hands; Tap: its throw; After: the button still held while he puts the item away; Map: a bombchu's map; Caught: the
+    // hook holds on.
     enum class Step : uint8_t { Rest, Arm, Down, Kept, Tap, After, Map, Caught };
     static constexpr int kLeft = 3, kRight = 252, kTop = 3, kBottom = 188;
     void face(uint16_t angle) { way_ = float(angle) * (6.28318531f / 65536.0f); }
+    // The mark on its way out from Link, unmoved by the stick: toward what he is locked on to, else the way he faces.
     // `k`: how far out it is, 0..1.
     void out(const In& in, const ItemReach& reach, float k) {
         const float px = float(in.tx - in.x), py = float(in.ty - in.y), far = std::hypot(px, py);
@@ -258,6 +272,7 @@ private:
         pushed_ = t > 0 ? std::min(pushed_ + 1, kRamp) : 0;
         return (0.15f + 0.85f * std::min(1.0f, t * t)) * (0.35f + 0.65f * float(pushed_) / float(kRamp)) / 60.0f;
     }
+    // The mark moved the stick's way, `by` of its speed (by()), kept on the screen.
     void slide(const In& in, float by) {
         const float push = std::hypot(in.dx, in.dy), speed = aim_speed(in.speed).mark;
         moved_ = true;
@@ -272,6 +287,7 @@ private:
         turned_ |= pushed_ > 0;  // (the stick's, then)
     }
 
+    // The stylus while it is down (Step::Down): at the mouse, turned (a bow), moved by the stick, or out by itself.
     void move(const In& in) {
         const float by = this->by(in);
         const AimSpeed speed = aim_speed(in.speed);
@@ -311,6 +327,8 @@ private:
     float way_ = 0, x_ = 128, y_ = 96;       // the way he faces, or is turned to; the mark
 };
 
+// The gamepad's pointer over the touch screen (this file's header): moved by the right stick (or the left, where the game
+// asks for the stylus), it touches while Act is held. Times are in frames, places in DS pixels.
 class Pointer {
 public:
     static constexpr int kShown = 300, kShownWaiting = 1200;  // frames at rest: while Link takes orders, while he does not
@@ -337,6 +355,7 @@ public:
         float scale = 1;        // the game this many times slower than it should be: the pointer as much faster, in its frames
         float dead = 0.22f;     // the sticks' dead zone
     };
+    // shown: it is to be drawn; touching: it touches where it is.
     struct Out {
         bool shown = false;
         float x = 0, y = 0;     // DS pixels; -extra .. 255 + extra
@@ -344,6 +363,8 @@ public:
         bool took = false;      // the press was the pointer's
     };
 
+    // Once a frame of the game's: where the pointer is, and whether it is seen and touches. It hides after kShown frames
+    // at rest (kShownWaiting while Link does not take orders), and when the left stick walks him.
     Out frame(const In& in) {
         float rx = in.rx, ry = in.ry;
         const float left_push = std::hypot(in.lx, in.ly);
@@ -387,6 +408,7 @@ public:
         out.shown = shown_ && !in.faded, out.x = x_, out.y = y_, out.touching = touching_;
         return out;
     }
+    // hide: away, and not touching; show: there (DS pixels), and seen.
     void hide() { shown_ = touching_ = false; }
     void place(float x, float y) { x_ = x, y_ = y; }  // (where it comes next)
     void show(float x, float y) { x_ = x, y_ = y, shown_ = true, rest_ = 0; }

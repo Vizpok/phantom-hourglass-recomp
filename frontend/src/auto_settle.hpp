@@ -23,8 +23,11 @@
 
 namespace ph {
 
+// Layout::Auto's state: fed what the game shows once a frame (Seen), it keeps the AutoView in use (now()) and says when
+// it changes. All timings are in frames.
 class AutoSettle {
 public:
+    // What the game shows this frame (main.cpp fills it from the runtime's frame info, and two_views from cameras.hpp).
     struct Seen {
         bool dual_3d = false;      // both screens in 3D
         bool other_blank = false;  // the one without the 3D shows nothing
@@ -38,6 +41,7 @@ public:
     static constexpr int kCalmSettle = 45, kCalmHold = 120;  // the same while it changes over and over
     static constexpr int kOften = 3, kFlashes = 6, kWithin = 300;  // so many changes, and of the picture, in so many frames
 
+    // The layout that `s` alone asks for, before any waiting (the rules of this file's header, in order).
     static AutoView candidate(const Seen& s) {
         AutoView c;
         c.main = 1;

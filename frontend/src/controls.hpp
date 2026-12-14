@@ -2,6 +2,8 @@
 // ph_direct.hpp), and the port's own (the pause, save states, the screens, the microphone). The defaults are what they always did; what the player changes (the menu's
 // Controls page, controls_page.hpp) is kept in controls.ini, in the data folder. No SDL calls here: main.cpp says what
 // is held, and the tests too.
+// Main types: Action, Binding, Controls (every action's slots, both ways of playing), HeldActions, Toggles, AxisAsk.
+// SDL3's header for its key, button and axis codes only (tests/test_controls.cpp); implementation: controls.cpp.
 #pragma once
 
 #include <SDL3/SDL.h>
@@ -14,6 +16,7 @@
 
 namespace ph {
 
+// Everything a binding can do. An ActionSet holds them as bits (action_bit); kIds in controls.cpp names them for controls.ini.
 enum class Action : int8_t {
     // The DS's buttons, in ntr::Key's order (its bit: 1 << the action).
     A, B, Select, Start, Right, Left, Up, Down, R, L, X, Y,
@@ -56,6 +59,7 @@ struct Binding {
 constexpr int kSlotCount = 4, kPadSlot = 2;
 using Slots = std::array<Binding, size_t(kSlotCount)>;
 
+// The player's controls: every action's bindings for both ways of playing, and the settings beside them (controls.ini).
 struct Controls {
     std::array<Slots, size_t(kActionCount)> at;     // of the way of playing chosen
     std::array<Slots, size_t(kActionCount)> other;  // and of the other one
@@ -83,6 +87,7 @@ Action action_of(const Controls& c, const Binding& b);
 // the system's), nor the mouse's left button.
 bool bindable(const Binding& b);
 
+// Why a change was not made (No: it was), and, for assign(), whose the binding was.
 enum class Refused : uint8_t {
     No,
     Reserved,   // `b` cannot be chosen, or what is there (the pause's Esc) cannot be changed
@@ -96,6 +101,7 @@ struct Assigned {
 bool surely(const Binding& b);
 // `b` in slot 0-3 of `a`; whoever had it loses it. (Already in `a`'s other one: they change places.)
 Assigned assign(Controls& c, Action a, int slot, const Binding& b);
+// Slot 0-3 of `a` emptied (its second moves up). Refused for the pause's Esc, or the menu's last sure gamepad button.
 Refused clear(Controls& c, Action a, int slot);
 
 // The layout with WASD moving Link (J K U I the face buttons, Q E the shoulders), and off again: what is still on its
@@ -114,6 +120,8 @@ bool set_letters(Controls& c, bool by_letter);
 
 // controls.ini: "a.keys=x, j", "swap.pad=left_trigger" (what differs from the defaults, so deleting it restores them).
 // Reading skips whatever it does not know; `others` are those lines (a newer version's), to be written again.
+// read_line: one line into `c` (true: it was understood); read_controls: a whole file, from the defaults; write_controls:
+// the file for `c`, `others` kept after its header; action_id: an action's name there ("" for None).
 bool read_line(Controls& c, const std::string& line);
 Controls read_controls(std::istream& in, std::vector<std::string>* others = nullptr);
 void write_controls(std::ostream& out, const Controls& c, const std::vector<std::string>& others = {});
@@ -156,6 +164,7 @@ private:
 // An axis asked for (the Controls page): one pushed since it was at rest, the one pushed most.
 class AxisAsk {
 public:
+    // Once a frame while the page waits for one (`asking`): the half axis chosen, or an empty Binding.
     Binding update(const PadNow* pad, bool asking);
 
 private:

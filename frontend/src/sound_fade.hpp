@@ -1,6 +1,7 @@
 // No clicks when the game stops and goes on (the menu's pause): its last sound runs out to nothing, and the first one
 // after comes in from nothing. Done on the samples themselves -- SDL's stream gain is applied when the device takes the
 // sound, so a ramp of it falls on whatever happens to be waiting. 16-bit stereo, 48 kHz.
+// Header only, standard library only (tests/test_sound_fade.cpp).
 #pragma once
 
 #include <algorithm>
@@ -10,6 +11,8 @@
 
 namespace ph {
 
+// Linear ramps over interleaved stereo samples: a tail out from the last sample played, and a fade in after a restart.
+// A "frame" here is one stereo pair.
 class SoundFade {
 public:
     static constexpr int kOut = 480, kIn = 960;  // frames: 10 ms out, 20 ms in

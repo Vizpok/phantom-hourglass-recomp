@@ -1,5 +1,7 @@
 // What the port says over the game, in the game's own ways: a line on the bronze plaque of its pause (its button's, without
 // its word), and one in its dialogue's balloon, with the fairy beside it. A line is words and keys.
+// Drawn with GlPresenter (gl_present.hpp) from the ROM's pictures (rom_sprites.hpp); keys look as on the Controls page.
+// Implementation: hints.cpp.
 #pragma once
 
 #include <string>
@@ -12,6 +14,7 @@ namespace ph {
 
 class GlPresenter;
 
+// A piece of a hint's line: words, or a key's cap (cap true).
 struct HintPart {
     std::string text;  // words (Latin-1, as tr() gives), or what is written on a key
     bool cap = false;
